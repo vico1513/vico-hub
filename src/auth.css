@@ -335,3 +335,63 @@
     bottom: 12px;
   }
 }
+
+/* Correção de layout do formulário de autenticação */
+
+.auth-card,
+.auth-card * {
+  box-sizing: border-box;
+}
+
+.auth-form label {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+}
+
+.auth-input-wrap {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  overflow: hidden;
+}
+
+.auth-input-wrap svg {
+  width: 17px !important;
+  height: 17px !important;
+  min-width: 17px;
+  flex-shrink: 0;
+}
+
+.auth-input-wrap input {
+  display: block;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  flex: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.auth-google-custom {
+  display: flex !important;
+  width: 100% !important;
+  height: 48px !important;
+  min-height: 48px !important;
+  padding: 0 16px !important;
+}
+
+.auth-google-custom svg {
+  display: block !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px;
+  max-width: 20px;
+  flex-shrink: 0;
+}
+
+.auth-google-custom svg path {
+  display: initial;
+}
