@@ -26,7 +26,10 @@ jobs:
       - name: Instalar dependências
         run: npm install
 
-      - name: Compilar Vico Hub
+           - name: Compilar Vico Hub
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
 
       - name: Enviar arquivos compilados
