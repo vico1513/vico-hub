@@ -1,6 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+
+import { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
-import { LogIn, UserPlus, LogOut, Sparkles } from 'lucide-react';
+import {
+  LogIn,
+  UserPlus,
+  LogOut,
+  Sparkles,
+  Mail,
+  Lock,
+  User,
+} from 'lucide-react';
 import './auth.css';
 
 export default function AuthGate({ children }) {
@@ -13,102 +22,6 @@ export default function AuthGate({ children }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const googleButtonRef = useRef(null);
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-
-  useEffect(() => {
-    if (!googleClientId || session || loading) return;
-
-    let cancelled = false;
-
-    const renderGoogleButton = () => {
-      if (
-        cancelled ||
-        !window.google?.accounts?.id ||
-        !googleButtonRef.current
-      ) {
-        return;
-      }
-
-      window.google.accounts.id.initialize({
-        client_id: googleClientId,
-        callback: async (response) => {
-          if (!response?.credential) {
-            setError(
-              'O Google não retornou uma credencial válida. Tente novamente.'
-            );
-            return;
-          }
-
-          setBusy(true);
-          setError('');
-          setMessage('');
-
-          try {
-            const { data, error: googleError } =
-              await supabase.auth.signInWithIdToken({
-                provider: 'google',
-                token: response.credential,
-              });
-
-            if (googleError) throw googleError;
-            setSession(data.session);
-          } catch (err) {
-            setError(
-              err.message ||
-                'Não foi possível entrar com o Google. Tente novamente.'
-            );
-          } finally {
-            setBusy(false);
-          }
-        },
-      });
-
-      googleButtonRef.current.innerHTML = '';
-      window.google.accounts.id.renderButton(googleButtonRef.current, {
-        type: 'standard',
-        theme: 'filled_black',
-        size: 'large',
-        text: 'continue_with',
-        shape: 'rectangular',
-        width: Math.min(320, googleButtonRef.current.clientWidth || 320),
-        logo_alignment: 'left',
-        locale: 'pt-BR',
-      });
-    };
-
-    if (window.google?.accounts?.id) {
-      renderGoogleButton();
-    } else {
-      let script = document.querySelector(
-        'script[src="https://accounts.google.com/gsi/client"]'
-      );
-
-      if (!script) {
-        script = document.createElement('script');
-        script.src = 'https://accounts.google.com/gsi/client';
-        script.async = true;
-        script.defer = true;
-        document.head.appendChild(script);
-      }
-
-      script.addEventListener('load', renderGoogleButton);
-      if (script.dataset.loaded === 'true') renderGoogleButton();
-      script.addEventListener('error', () => {
-        if (!cancelled) {
-          setError(
-            'Não foi possível carregar o login do Google. Verifique sua conexão.'
-          );
-        }
-      });
-
-      if (window.google?.accounts?.id) renderGoogleButton();
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [googleClientId, session, loading]);
 
   useEffect(() => {
     let mounted = true;
@@ -139,6 +52,26 @@ export default function AuthGate({ children }) {
       subscription.unsubscribe();
     };
   }, []);
+
+  const handleGoogleLogin = async () => {
+    setBusy(true);
+    setError('');
+    setMessage('');
+
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin + window.location.pathname,
+        },
+      });
+
+      if (error) throw error;
+    } catch (err) {
+      setError(err.message || 'Não foi possível entrar com o Google.');
+      setBusy(false);
+    }
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -178,6 +111,9 @@ export default function AuthGate({ children }) {
 
         if (data.session) {
           setSession(data.session);
+          setEmail('');
+          setPassword('');
+          setUsername('');
         } else {
           setMessage(
             'Cadastro criado! Confira sua caixa de entrada para confirmar o e-mail antes de entrar.'
@@ -195,6 +131,8 @@ export default function AuthGate({ children }) {
         if (loginError) throw loginError;
 
         setSession(data.session);
+        setEmail('');
+        setPassword('');
       }
     } catch (err) {
       setError(
@@ -207,11 +145,20 @@ export default function AuthGate({ children }) {
 
   const handleSignOut = async () => {
     setError('');
+
     const { error: signoutError } = await supabase.auth.signOut();
 
     if (signoutError) {
       setError('Não foi possível sair da conta. Tente novamente.');
+      return;
     }
+
+    setEmail('');
+    setPassword('');
+    setUsername('');
+    setMode('login');
+    setMessage('');
+    setSession(null);
   };
 
   if (loading) {
@@ -240,9 +187,11 @@ export default function AuthGate({ children }) {
             <span className="auth-sparkle">
               <Sparkles size={20} />
             </span>
+
             <h2>
               {mode === 'login' ? 'Bem-vindo de volta!' : 'Crie sua conta'}
             </h2>
+
             <p>
               {mode === 'login'
                 ? 'Entre para acessar seu centro de criação.'
@@ -254,42 +203,51 @@ export default function AuthGate({ children }) {
             {mode === 'signup' && (
               <label>
                 Nome de usuário
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="Como você quer ser chamado?"
-                  autoComplete="username"
-                  required
-                />
+                <div className="auth-input-wrap">
+                  <User size={17} />
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    placeholder="Como você quer ser chamado?"
+                    autoComplete="username"
+                    required
+                  />
+                </div>
               </label>
             )}
 
             <label>
               E-mail
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="seuemail@exemplo.com"
-                autoComplete="email"
-                required
-              />
+              <div className="auth-input-wrap">
+                <Mail size={17} />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="seuemail@exemplo.com"
+                  autoComplete="email"
+                  required
+                />
+              </div>
             </label>
 
             <label>
               Senha
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Digite sua senha"
-                autoComplete={
-                  mode === 'login' ? 'current-password' : 'new-password'
-                }
-                minLength={6}
-                required
-              />
+              <div className="auth-input-wrap">
+                <Lock size={17} />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Digite sua senha"
+                  autoComplete={
+                    mode === 'login' ? 'current-password' : 'new-password'
+                  }
+                  minLength={6}
+                  required
+                />
+              </div>
             </label>
 
             {error && <div className="auth-message auth-error">{error}</div>}
@@ -302,8 +260,8 @@ export default function AuthGate({ children }) {
               {busy
                 ? 'Aguarde...'
                 : mode === 'login'
-                ? 'Entrar na conta'
-                : 'Criar minha conta'}
+                  ? 'Entrar na conta'
+                  : 'Criar minha conta'}
             </button>
           </form>
 
@@ -311,27 +269,46 @@ export default function AuthGate({ children }) {
             <span>ou continue com</span>
           </div>
 
-          {!googleClientId ? (
-            <div className="auth-message auth-error">
-              Login com Google ainda não configurado. Adicione
-              VITE_GOOGLE_CLIENT_ID às variáveis de ambiente.
-            </div>
-          ) : (
-            <div className="auth-google-wrap">
-              <div ref={googleButtonRef} className="auth-google-button" />
-            </div>
-          )}
+          <button
+            type="button"
+            className="auth-google-custom"
+            onClick={handleGoogleLogin}
+            disabled={busy}
+          >
+            <svg viewBox="0 0 48 48" aria-hidden="true">
+              <path
+                fill="#EA4335"
+                d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"
+              />
+              <path
+                fill="#4285F4"
+                d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.48-4.73 7.18l7.65 5.93c4.46-4.12 7.12-10.2 7.12-17.58Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.28-3.12.78-4.59l-7.98-6.19A23.9 23.9 0 0 0 0 24c0 3.87.93 7.52 2.56 10.78l7.97-6.19Z"
+              />
+              <path
+                fill="#34A853"
+                d="M24 48c6.48 0 11.93-2.13 15.91-5.87l-7.65-5.93c-2.12 1.42-4.84 2.25-8.26 2.25-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"
+              />
+            </svg>
+
+            Continuar com Google
+          </button>
 
           <div className="auth-switch">
             {mode === 'login'
               ? 'Ainda não tem uma conta?'
               : 'Já tem uma conta?'}
+
             <button
               type="button"
               onClick={() => {
                 setMode(mode === 'login' ? 'signup' : 'login');
                 setError('');
                 setMessage('');
+                setPassword('');
               }}
             >
               {mode === 'login' ? 'Criar conta' : 'Fazer login'}
@@ -349,6 +326,7 @@ export default function AuthGate({ children }) {
   return (
     <>
       {children}
+
       <button
         className="auth-signout"
         type="button"
@@ -358,6 +336,7 @@ export default function AuthGate({ children }) {
         <LogOut size={16} />
         Sair da conta
       </button>
+
       {error && <div className="auth-floating-error">{error}</div>}
     </>
   );
