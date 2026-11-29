@@ -19,6 +19,7 @@ import {
   Radio,
   Camera,
   Users,
+  Save,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 
@@ -262,6 +263,7 @@ export default function GoalsPage() {
         g.status === 'active'
     );
     if (!active.length) return;
+
     let cancelled = false;
     automaticLock.current = true;
 
@@ -270,17 +272,31 @@ export default function GoalsPage() {
         const firstDate = active
           .map((g) => String(g.created_at).slice(0, 10))
           .sort()[0];
+
         const end = new Date();
         end.setDate(end.getDate() - 1);
+        const endDate = day(end);
+
+        // O Analytics do YouTube só pode ser consultado com um intervalo válido.
+        // Metas criadas hoje aguardam até existir pelo menos um dia de dados.
+        if (firstDate > endDate) {
+          console.info(
+            'Metas automáticas aguardando os primeiros dados disponíveis do YouTube.'
+          );
+          return;
+        }
+
         const result = await supabase.functions.invoke('youtube-analytics', {
-          body: { startDate: firstDate, endDate: day(end) },
+          body: { startDate: firstDate, endDate },
         });
+
         if (result.error) throw result.error;
         if (!result.data?.success)
           throw new Error(
             result.data?.error ||
               'Não foi possível obter o acumulado do YouTube.'
           );
+
         const totals = sumDaily(result.data.dailyStats || []);
         const values = {
           views: totals.views,
@@ -299,6 +315,7 @@ export default function GoalsPage() {
           if (!Number.isFinite(value)) continue;
           const done = value >= Number(goal.target_value);
           if (value === Number(goal.current_value || 0) && !done) continue;
+
           const payload = {
             current_value: value,
             status: done ? 'completed' : 'active',
@@ -307,15 +324,19 @@ export default function GoalsPage() {
               : null,
             updated_at: new Date().toISOString(),
           };
+
           const { data: rows, error: updateError } = await supabase
             .from('creator_goals')
             .update(payload)
             .eq('id', goal.id)
             .eq('status', 'active')
             .select('id');
+
           if (updateError) throw updateError;
           if (!rows?.length) continue;
+
           changed.push({ ...goal, ...payload });
+
           if (done)
             await notify(
               'Meta concluída! 🎉',
@@ -323,6 +344,7 @@ export default function GoalsPage() {
               `goal_completed:${goal.id}`
             );
         }
+
         if (!cancelled && changed.length) {
           setGoals((old) =>
             old.map((g) => changed.find((c) => c.id === g.id) || g)
@@ -356,6 +378,7 @@ export default function GoalsPage() {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!auth.user) throw new Error('Usuário não autenticado.');
+
       const { error: insertError } = await supabase
         .from('creator_goals')
         .insert({
@@ -371,7 +394,9 @@ export default function GoalsPage() {
           status: 'active',
           automatic: form.platform === 'youtube',
         });
+
       if (insertError) throw insertError;
+
       setForm({
         title: '',
         description: '',
@@ -396,6 +421,7 @@ export default function GoalsPage() {
       setError('Digite um progresso válido.');
       return;
     }
+
     try {
       setProgressSaving((s) => ({ ...s, [goal.id]: true }));
       setError('');
@@ -408,15 +434,18 @@ export default function GoalsPage() {
           : null,
         updated_at: new Date().toISOString(),
       };
+
       const { data: rows, error: updateError } = await supabase
         .from('creator_goals')
         .update(payload)
         .eq('id', goal.id)
         .eq('automatic', false)
         .select('id');
+
       if (updateError) throw updateError;
       if (!rows?.length)
         throw new Error('Meta não encontrada ou não é manual.');
+
       setGoals((old) =>
         old.map((g) => (g.id === goal.id ? { ...g, ...payload } : g))
       );
@@ -425,6 +454,7 @@ export default function GoalsPage() {
         delete next[goal.id];
         return next;
       });
+
       if (done && goal.status !== 'completed') {
         await notify(
           'Meta concluída! 🎉',
@@ -473,18 +503,8 @@ export default function GoalsPage() {
   const previous = sumDaily(previousAnalytics?.dailyStats || []);
   const recap = [
     ['Visualizações', current.views, previous.views, ''],
-    [
-      'Inscritos ganhos',
-      current.subscribersGained,
-      previous.subscribersGained,
-      '',
-    ],
-    [
-      'Tempo assistido',
-      current.watchTimeMinutes,
-      previous.watchTimeMinutes,
-      ' min',
-    ],
+    ['Inscritos ganhos', current.subscribersGained, previous.subscribersGained, ''],
+    ['Tempo assistido', current.watchTimeMinutes, previous.watchTimeMinutes, ' min'],
   ];
   const bestVideo = [...videos].sort(
     (a, b) => Number(b.views || 0) - Number(a.views || 0)
@@ -537,7 +557,9 @@ export default function GoalsPage() {
             <RefreshCw size={16} /> Atualizar
           </button>
         </div>
+
         {error && <div className="goal-error">{error}</div>}
+
         {loading ? (
           <div className="empty-state">
             Carregando suas metas e resultados...
@@ -549,9 +571,7 @@ export default function GoalsPage() {
                 <Trophy size={28} />
               </div>
               <div>
-                <span className="goal-eyebrow">
-                  PRÓXIMA CONQUISTA DO YOUTUBE
-                </span>
+                <span className="goal-eyebrow">PRÓXIMA CONQUISTA DO YOUTUBE</span>
                 <h3>
                   {nextAward
                     ? nextAward.title
@@ -559,9 +579,7 @@ export default function GoalsPage() {
                 </h3>
                 <p>
                   {nextAward
-                    ? `${fmt(subscribers)} de ${fmt(
-                        nextAward.target
-                      )} inscritos`
+                    ? `${fmt(subscribers)} de ${fmt(nextAward.target)} inscritos`
                     : 'Confira sua elegibilidade no site oficial do YouTube.'}
                 </p>
                 <Progress value={awardProgress} />
@@ -575,6 +593,7 @@ export default function GoalsPage() {
                 <p>As placas dependem da análise e aprovação do YouTube.</p>
               </div>
             </div>
+
             <div className="goal-awards-grid">
               {AWARDS.map((award) => {
                 const reached = subscribers >= award.target;
@@ -583,22 +602,13 @@ export default function GoalsPage() {
                     className={`goal-award-card ${reached ? 'reached' : ''}`}
                     key={award.title}
                   >
-                    <div
-                      className="goal-award-icon"
-                      style={{ color: award.color }}
-                    >
-                      {reached ? (
-                        <CheckCircle2 size={27} />
-                      ) : (
-                        <Medal size={27} />
-                      )}
+                    <div className="goal-award-icon" style={{ color: award.color }}>
+                      {reached ? <CheckCircle2 size={27} /> : <Medal size={27} />}
                     </div>
                     <strong>{award.title}</strong>
                     <span>{fmt(award.target)} inscritos</span>
                     <small>
-                      {reached
-                        ? 'Meta numérica alcançada'
-                        : 'Ainda não alcançada'}
+                      {reached ? 'Meta numérica alcançada' : 'Ainda não alcançada'}
                     </small>
                     {reached && (
                       <a
@@ -614,6 +624,7 @@ export default function GoalsPage() {
                 );
               })}
             </div>
+
             <div className="goal-note">
               Atingir o número de inscritos não garante a placa. O YouTube
               verifica a elegibilidade do canal antes de liberar o resgate.
@@ -622,11 +633,10 @@ export default function GoalsPage() {
             <div className="goal-section-heading">
               <div>
                 <h3>Programa de Parcerias do YouTube</h3>
-                <p>
-                  Consulte os requisitos e acompanhe a elegibilidade no Studio.
-                </p>
+                <p>Consulte os requisitos e acompanhe a elegibilidade no Studio.</p>
               </div>
             </div>
+
             <div className="goal-ypp-card">
               <div className="goal-ypp-icon">
                 <Sparkles size={24} />
@@ -647,6 +657,7 @@ export default function GoalsPage() {
                 </a>
               </div>
             </div>
+
             <div className="goal-ypp-card">
               <div className="goal-ypp-icon">
                 <Trophy size={24} />
@@ -667,6 +678,7 @@ export default function GoalsPage() {
                 </a>
               </div>
             </div>
+
             <div className="goal-note">
               O Analytics comum não confirma horas públicas nem visualizações
               qualificadas para o YPP. A área Ganhos do YouTube Studio é a fonte
@@ -688,40 +700,63 @@ export default function GoalsPage() {
                 <Plus size={16} /> Nova meta
               </button>
             </div>
-            <div className="goal-platform-status-grid">
-              {PLATFORMS.map((p) => {
+
+            <div
+              className="goal-platform-status-grid"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                gap: '8px',
+                padding: '10px',
+                borderRadius: '18px',
+                background: 'rgba(124, 58, 237, 0.10)',
+                border: '1px solid rgba(167, 139, 250, 0.22)',
+              }}
+            >
+              {[
+                { value: 'all', label: 'Todas', icon: Target, color: '#c4b5fd' },
+                ...PLATFORMS,
+              ].map((p) => {
                 const Icon = p.icon;
-                const count = goals.filter(
-                  (g) => (g.platform || 'youtube') === p.value
-                ).length;
+                const count =
+                  p.value === 'all'
+                    ? goals.length
+                    : goals.filter(
+                        (g) => (g.platform || 'youtube') === p.value
+                      ).length;
+                const selected = filter === p.value;
+
                 return (
                   <button
                     type="button"
                     key={p.value}
-                    className={`goal-platform-chip ${
-                      filter === p.value ? 'active' : ''
-                    }`}
-                    onClick={() =>
-                      setFilter(filter === p.value ? 'all' : p.value)
-                    }
+                    className={`goal-platform-chip ${selected ? 'active' : ''}`}
+                    onClick={() => setFilter(p.value)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      minHeight: '46px',
+                      padding: '9px 12px',
+                      borderRadius: '12px',
+                      border: selected
+                        ? '1px solid rgba(167, 139, 250, 0.75)'
+                        : '1px solid rgba(167, 139, 250, 0.16)',
+                      background: selected
+                        ? 'rgba(124, 58, 237, 0.30)'
+                        : 'rgba(255, 255, 255, 0.025)',
+                      color: selected ? '#e9d5ff' : 'inherit',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                    }}
                   >
-                    <Icon size={17} style={{ color: p.color }} />
+                    <Icon size={17} style={{ color: p.color, flexShrink: 0 }} />
                     <span>{p.label}</span>
                     <strong>{count}</strong>
                   </button>
                 );
               })}
-              <button
-                type="button"
-                className={`goal-platform-chip ${
-                  filter === 'all' ? 'active' : ''
-                }`}
-                onClick={() => setFilter('all')}
-              >
-                <Target size={17} />
-                <span>Todas</span>
-                <strong>{goals.length}</strong>
-              </button>
             </div>
 
             {showForm && (
@@ -848,6 +883,7 @@ export default function GoalsPage() {
                     PLATFORMS.find(
                       (p) => p.value === (goal.platform || 'youtube')
                     )?.icon || Target;
+
                   return (
                     <article className="goal-item" key={goal.id}>
                       <div className="goal-item-top">
@@ -868,10 +904,7 @@ export default function GoalsPage() {
                           <strong>{goal.title}</strong>
                           {goal.description && <p>{goal.description}</p>}
                           <small>
-                            {metricName(
-                              goal.platform || 'youtube',
-                              goal.metric
-                            )}
+                            {metricName(goal.platform || 'youtube', goal.metric)}
                           </small>
                         </div>
                         <button
@@ -882,6 +915,7 @@ export default function GoalsPage() {
                           <X size={16} />
                         </button>
                       </div>
+
                       <div className="goal-progress-label">
                         <span>
                           {fmt(value)} / {fmt(target)}
@@ -889,6 +923,7 @@ export default function GoalsPage() {
                         <strong>{pct(progress)}</strong>
                       </div>
                       <Progress value={progress} />
+
                       {!isAuto && goal.status !== 'completed' && (
                         <div className="goal-manual-update">
                           <input
@@ -916,14 +951,16 @@ export default function GoalsPage() {
                           </button>
                         </div>
                       )}
+
                       {goal.deadline && (
                         <small className="goal-deadline">
                           <CalendarDays size={13} /> Prazo:{' '}
-                          {new Date(
-                            `${goal.deadline}T12:00:00`
-                          ).toLocaleDateString('pt-BR')}
+                          {new Date(`${goal.deadline}T12:00:00`).toLocaleDateString(
+                            'pt-BR'
+                          )}
                         </small>
                       )}
+
                       {goal.status === 'completed' && (
                         <span className="goal-completed">
                           <CheckCircle2 size={14} /> Concluída
@@ -955,6 +992,7 @@ export default function GoalsPage() {
                 <option value="month">Últimos 30 dias</option>
               </select>
             </div>
+
             <div className="goal-recap-grid">
               {recap.map(([label, now, before, suffix]) => (
                 <article className="goal-recap-card" key={label}>
@@ -967,6 +1005,7 @@ export default function GoalsPage() {
                 </article>
               ))}
             </div>
+
             <div className="goal-best-video">
               <div className="goal-best-video-icon">
                 <Trophy size={22} />
@@ -992,6 +1031,7 @@ export default function GoalsPage() {
                 </p>
               </div>
             </div>
+
             {videos.length < 2 ? (
               <div className="empty-state">
                 <Eye size={28} />
@@ -1048,6 +1088,7 @@ export default function GoalsPage() {
                 {notifications.filter((n) => !n.read).length} não lidas
               </span>
             </div>
+
             {!notifications.length ? (
               <div className="empty-state">
                 <Bell size={28} />
