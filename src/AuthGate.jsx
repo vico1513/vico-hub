@@ -40,36 +40,6 @@ useEffect(() => {
     }
   });
 
-  supabase.auth.getSession()
-    .then(({ data, error }) => {
-      console.log('[VICO AUTH] Verificação da sessão');
-      console.log('[VICO AUTH] Existe sessão:', !!data.session);
-      console.log('[VICO AUTH] Erro:', error?.message || 'Nenhum');
-
-      if (!mounted) return;
-
-      if (error) {
-        setError('Não foi possível verificar sua sessão.');
-      } else {
-        setSession(data.session);
-      }
-
-      setLoading(false);
-    })
-    .catch((err) => {
-      console.error('[VICO AUTH] Falha ao recuperar sessão:', err);
-
-      if (mounted) {
-        setError('Falha ao recuperar sua sessão.');
-        setLoading(false);
-      }
-    });
-
-  return () => {
-    mounted = false;
-    subscription.unsubscribe();
-  };
-}, []);
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (!mounted) return;
 
