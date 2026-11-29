@@ -138,6 +138,7 @@ function App() {
   const [deleteConfirmation, setDeleteConfirmation] = useState(null);
 
   const [posts, setPosts] = useState([]);
+  const [reminderClock, setReminderClock] = useState(Date.now());
   const [showPostForm, setShowPostForm] = useState(false);
   const [editingPostId, setEditingPostId] = useState(null);
 
@@ -219,6 +220,7 @@ function App() {
     type: post.format || 'Vídeo',
     date: post.scheduled_date || dateInput(today),
     time: post.scheduled_time ? post.scheduled_time.slice(0, 5) : '18:00',
+    reminderConfirmed: Boolean(post.reminder_confirmed),
     status:
       post.status === 'draft'
         ? 'Rascunho'
@@ -422,6 +424,18 @@ function App() {
   const connectedCount = connectedPlatforms.length;
 
   const scheduledPosts = posts.filter((post) => post.status === 'Agendada');
+
+  // Atualiza o relógio enquanto o app está aberto para detectar lembretes vencidos.
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setReminderClock(Date.now()), 30000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const dueReminders = scheduledPosts.filter((post) => {
+    if (post.reminderConfirmed || !post.date) return false;
+    const scheduledAt = new Date(`${post.date}T${post.time || '18:00'}:00`).getTime();
+    return Number.isFinite(scheduledAt) && scheduledAt <= reminderClock;
+  }).sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
 
   // Uma nova quantidade de agendamentos gera uma nova notificação não lida.
   useEffect(() => {
@@ -675,6 +689,7 @@ function App() {
         format: postType,
         scheduled_date: postDate || null,
         scheduled_time: postTime || null,
+        reminder_confirmed: false,
         status:
           status === 'Rascunho'
             ? 'draft'
@@ -834,6 +849,29 @@ function App() {
       setPlatformNotice({
         type: 'error',
         message: 'Não foi possível excluir a live.',
+      });
+    }
+  };
+
+  const confirmScheduleReminder = async (postId) => {
+    try {
+      const { error } = await supabase
+        .from('posts')
+        .update({ reminder_confirmed: true })
+        .eq('id', postId);
+
+      if (error) throw error;
+
+      setPosts((current) =>
+        current.map((post) =>
+          post.id === postId ? { ...post, reminderConfirmed: true } : post
+        )
+      );
+    } catch (error) {
+      console.error('Erro ao confirmar lembrete:', error);
+      setPlatformNotice({
+        type: 'error',
+        message: 'Não foi possível confirmar o lembrete. Tente novamente.',
       });
     }
   };
@@ -3759,6 +3797,43 @@ function App() {
           </div>
         </header>
 
+        {dueReminders.length > 0 && (
+          <section
+            aria-label="Lembretes de agendamento"
+            style={{
+              display: 'grid',
+              gap: 12,
+              margin: '18px 24px 0',
+              padding: 16,
+              borderRadius: 18,
+              border: '1px solid rgba(192, 132, 252, 0.32)',
+              background: theme === 'Claro' ? '#f5effb' : 'linear-gradient(135deg, rgba(88, 28, 135, 0.30), rgba(27, 16, 41, 0.96))',
+              color: theme === 'Claro' ? '#241532' : '#f5edff',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ display: 'grid', placeItems: 'center', width: 38, height: 38, borderRadius: 12, background: 'rgba(168, 85, 247, 0.16)', color: '#c084fc' }}>
+                <Bell size={19} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <strong>{dueReminders.length === 1 ? 'Lembrete de agendamento' : `${dueReminders.length} lembretes de agendamento`}</strong>
+                <div style={{ fontSize: 12, opacity: 0.72 }}>Confirme cada item quando concluir.</div>
+              </div>
+            </div>
+            {dueReminders.map((post) => (
+              <div key={post.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: 12, borderRadius: 13, background: theme === 'Claro' ? '#ffffff' : 'rgba(255,255,255,0.055)', border: '1px solid rgba(192,132,252,0.16)' }}>
+                <div style={{ display: 'grid', gap: 4, minWidth: 0, flex: '1 1 180px' }}>
+                  <strong style={{ overflowWrap: 'anywhere' }}>{post.title}</strong>
+                  <span style={{ fontSize: 12, opacity: 0.72 }}>{post.platform} · {post.date} às {post.time}</span>
+                </div>
+                <button type="button" className="primary-button" onClick={() => confirmScheduleReminder(post.id)} style={{ flex: '0 1 auto', whiteSpace: 'nowrap' }}>
+                  <CheckCircle2 size={16} /> Confirmar
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
+
         {renderActivePage()}
       </main>
 
@@ -3784,6 +3859,7 @@ function App() {
             onClick={(event) => event.stopPropagation()}
             style={{
               width: 'min(100%, 440px)',
+              boxSizing: 'border-box',
               padding: 26,
               borderRadius: 22,
               border: '1px solid rgba(192, 132, 252, 0.28)',
@@ -3825,6 +3901,9 @@ function App() {
                 justifyContent: 'flex-end',
                 alignItems: 'center',
                 gap: 10,
+                flexWrap: 'wrap',
+                width: '100%',
+                boxSizing: 'border-box',
                 marginTop: 22,
               }}
             >
@@ -3833,12 +3912,12 @@ function App() {
                 className="primary-button"
                 onClick={confirmDelete}
                 style={{
-                  minWidth: 150,
+                  minWidth: 0,
                   padding: '12px 22px',
-                  flex: '0 1 190px',
+                  flex: '1 1 150px',
                 }}
               >
-                Continuar
+                Confirmar exclusão
               </button>
 
               <button
@@ -3846,9 +3925,9 @@ function App() {
                 className="connect-button"
                 onClick={() => setDeleteConfirmation(null)}
                 style={{
-                  minWidth: 100,
+                  minWidth: 0,
                   padding: '10px 16px',
-                  flex: '0 0 auto',
+                  flex: '0 1 100px',
                 }}
               >
                 Cancelar
