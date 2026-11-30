@@ -46,6 +46,15 @@ import {
   Tablet,
   Play,
   Target,
+  Wallet,
+  TrendingUp,
+  TrendingDown,
+  Receipt,
+  PiggyBank,
+  BriefcaseBusiness,
+  FolderPlus,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
 
 const platforms = [
@@ -107,6 +116,9 @@ const navigation = [
   { name: 'Agendamentos', icon: Clock },
   { name: 'Analytics', icon: BarChart3 },
   { name: 'Metas', icon: Target },
+  { name: 'Financeiro', icon: Wallet },
+  { name: 'Gerenciador de equipe', icon: Users },
+  { name: 'Kanban', icon: LayoutDashboard },
   { name: 'Central de lives', icon: Radio },
   { name: 'Vico AI', icon: Sparkles },
   { name: 'Configurações', icon: Settings },
@@ -183,6 +195,27 @@ useEffect(() => {
   const [density, setDensity] = useState('Confortável');
 
   const [aiInput, setAiInput] = useState('');
+
+  // =====================================================
+  // FINANCEIRO
+  // =====================================================
+  const [financeEntries, setFinanceEntries] = useState([]);
+  const [financeCategories, setFinanceCategories] = useState([]);
+  const [financeGoals, setFinanceGoals] = useState([]);
+  const [financeWorkLogs, setFinanceWorkLogs] = useState([]);
+  const [financeLoading, setFinanceLoading] = useState(false);
+  const [financeSaving, setFinanceSaving] = useState(false);
+  const [financeError, setFinanceError] = useState('');
+  const [financeTab, setFinanceTab] = useState('Visão geral');
+  const [financeEntryForm, setFinanceEntryForm] = useState({
+    type: 'income', description: '', amount: '', category_id: '',
+    status: 'confirmed', entry_date: dateInput(today), source: '', notes: '',
+  });
+  const [financeCategoryForm, setFinanceCategoryForm] = useState({ name: '', type: 'expense' });
+  const [financeGoalForm, setFinanceGoalForm] = useState({ title: '', target_amount: '', current_amount: '0', deadline: '' });
+  const [financeWorkForm, setFinanceWorkForm] = useState({ project_name: '', description: '', hours: '', hourly_rate: '', work_date: dateInput(today) });
+  const [financeProgressGoal, setFinanceProgressGoal] = useState('');
+  const [financeProgressValue, setFinanceProgressValue] = useState('');
 
   // Fecha automaticamente qualquer aviso após 4 segundos.
   useEffect(() => {
@@ -432,6 +465,206 @@ useEffect(() => {
       active = false;
     };
   }, []);
+
+  // =====================================================
+  // CARREGAMENTO E AÇÕES DO FINANCEIRO
+  // =====================================================
+  useEffect(() => {
+    let active = true;
+
+    const loadFinanceData = async () => {
+      setFinanceLoading(true);
+      setFinanceError('');
+      try {
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (!user) {
+          if (active) {
+            setFinanceEntries([]);
+            setFinanceCategories([]);
+            setFinanceGoals([]);
+            setFinanceWorkLogs([]);
+          }
+          return;
+        }
+
+        const [entriesResult, categoriesResult, goalsResult, workResult] = await Promise.all([
+          supabase.from('finance_entries').select('*').eq('user_id', user.id).order('entry_date', { ascending: false }),
+          supabase.from('finance_categories').select('*').eq('user_id', user.id).order('name'),
+          supabase.from('finance_goals').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+          supabase.from('finance_work_logs').select('*').eq('user_id', user.id).order('work_date', { ascending: false }),
+        ]);
+        const firstError = entriesResult.error || categoriesResult.error || goalsResult.error || workResult.error;
+        if (firstError) throw firstError;
+        if (active) {
+          setFinanceEntries(entriesResult.data || []);
+          setFinanceCategories(categoriesResult.data || []);
+          setFinanceGoals(goalsResult.data || []);
+          setFinanceWorkLogs(workResult.data || []);
+        }
+      } catch (error) {
+        console.error('Erro ao carregar financeiro:', error);
+        if (active) setFinanceError(error.message || 'Não foi possível carregar os dados financeiros.');
+      } finally {
+        if (active) setFinanceLoading(false);
+      }
+    };
+
+    loadFinanceData();
+    return () => { active = false; };
+  }, []);
+
+  const getFinanceUser = async () => {
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (error) throw error;
+    if (!user) throw new Error('Entre na sua conta para usar o Financeiro.');
+    return user;
+  };
+
+  const saveFinanceEntry = async (event) => {
+    event.preventDefault();
+    setFinanceSaving(true);
+    setFinanceError('');
+    try {
+      const user = await getFinanceUser();
+      const amount = Number(financeEntryForm.amount);
+      if (!financeEntryForm.description.trim() || !Number.isFinite(amount) || amount <= 0) {
+        throw new Error('Preencha a descrição e informe um valor maior que zero.');
+      }
+      const payload = {
+        user_id: user.id,
+        type: financeEntryForm.type,
+        description: financeEntryForm.description.trim(),
+        amount,
+        category_id: financeEntryForm.category_id || null,
+        status: financeEntryForm.status,
+        entry_date: financeEntryForm.entry_date,
+        source: financeEntryForm.source.trim() || null,
+        notes: financeEntryForm.notes.trim() || null,
+      };
+      const { data, error } = await supabase.from('finance_entries').insert(payload).select('*').single();
+      if (error) throw error;
+      setFinanceEntries((current) => [data, ...current]);
+      setFinanceEntryForm({ type: 'income', description: '', amount: '', category_id: '', status: 'confirmed', entry_date: dateInput(new Date()), source: '', notes: '' });
+      setFinanceTab('Lançamentos');
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível salvar o lançamento.');
+    } finally {
+      setFinanceSaving(false);
+    }
+  };
+
+  const saveFinanceCategory = async (event) => {
+    event.preventDefault();
+    if (!financeCategoryForm.name.trim()) return;
+    setFinanceSaving(true);
+    setFinanceError('');
+    try {
+      const user = await getFinanceUser();
+      const { data, error } = await supabase.from('finance_categories').insert({
+        user_id: user.id,
+        name: financeCategoryForm.name.trim(),
+        type: financeCategoryForm.type,
+      }).select('*').single();
+      if (error) throw error;
+      setFinanceCategories((current) => [...current, data].sort((a, b) => a.name.localeCompare(b.name)));
+      setFinanceCategoryForm({ name: '', type: 'expense' });
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível criar a categoria.');
+    } finally {
+      setFinanceSaving(false);
+    }
+  };
+
+  const deleteFinanceEntry = async (id) => {
+    try {
+      const user = await getFinanceUser();
+      const { error } = await supabase.from('finance_entries').delete().eq('id', id).eq('user_id', user.id);
+      if (error) throw error;
+      setFinanceEntries((current) => current.filter((entry) => entry.id !== id));
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível excluir o lançamento.');
+    }
+  };
+
+  const saveFinanceGoal = async (event) => {
+    event.preventDefault();
+    setFinanceSaving(true);
+    setFinanceError('');
+    try {
+      const user = await getFinanceUser();
+      const target = Number(financeGoalForm.target_amount);
+      const current = Number(financeGoalForm.current_amount || 0);
+      if (!financeGoalForm.title.trim() || !Number.isFinite(target) || target <= 0 || !Number.isFinite(current) || current < 0) {
+        throw new Error('Informe um nome e um valor de meta válido.');
+      }
+      const { data, error } = await supabase.from('finance_goals').insert({
+        user_id: user.id,
+        title: financeGoalForm.title.trim(),
+        target_amount: target,
+        current_amount: current,
+        deadline: financeGoalForm.deadline || null,
+      }).select('*').single();
+      if (error) throw error;
+      setFinanceGoals((items) => [data, ...items]);
+      setFinanceGoalForm({ title: '', target_amount: '', current_amount: '0', deadline: '' });
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível criar a meta.');
+    } finally {
+      setFinanceSaving(false);
+    }
+  };
+
+  const addFinanceGoalProgress = async (event) => {
+    event.preventDefault();
+    const goal = financeGoals.find((item) => item.id === financeProgressGoal);
+    const increment = Number(financeProgressValue);
+    if (!goal || !Number.isFinite(increment) || increment <= 0) return;
+    setFinanceSaving(true);
+    setFinanceError('');
+    try {
+      const user = await getFinanceUser();
+      const nextAmount = Number(goal.current_amount || 0) + increment;
+      const { data, error } = await supabase.from('finance_goals').update({ current_amount: nextAmount }).eq('id', goal.id).eq('user_id', user.id).select('*').single();
+      if (error) throw error;
+      setFinanceGoals((items) => items.map((item) => item.id === goal.id ? data : item));
+      setFinanceProgressValue('');
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível atualizar o progresso.');
+    } finally {
+      setFinanceSaving(false);
+    }
+  };
+
+  const saveFinanceWorkLog = async (event) => {
+    event.preventDefault();
+    setFinanceSaving(true);
+    setFinanceError('');
+    try {
+      const user = await getFinanceUser();
+      const hours = Number(financeWorkForm.hours);
+      const rate = Number(financeWorkForm.hourly_rate || 0);
+      if (!financeWorkForm.project_name.trim() || !Number.isFinite(hours) || hours <= 0 || !Number.isFinite(rate) || rate < 0) {
+        throw new Error('Informe o projeto, as horas e um valor por hora válido.');
+      }
+      const { data, error } = await supabase.from('finance_work_logs').insert({
+        user_id: user.id,
+        project_name: financeWorkForm.project_name.trim(),
+        description: financeWorkForm.description.trim() || null,
+        hours,
+        hourly_rate: rate,
+        total_amount: hours * rate,
+        work_date: financeWorkForm.work_date,
+      }).select('*').single();
+      if (error) throw error;
+      setFinanceWorkLogs((items) => [data, ...items]);
+      setFinanceWorkForm({ project_name: '', description: '', hours: '', hourly_rate: '', work_date: dateInput(new Date()) });
+    } catch (error) {
+      setFinanceError(error.message || 'Não foi possível registrar o trabalho.');
+    } finally {
+      setFinanceSaving(false);
+    }
+  };
 
   // =====================================================
   // DADOS GERAIS
@@ -3533,6 +3766,117 @@ useEffect(() => {
   );
 
   // =====================================================
+  // PÁGINA FINANCEIRO
+  // =====================================================
+  const renderFinancePage = () => {
+    const money = (value) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value || 0));
+    const confirmedEntries = financeEntries.filter((entry) => entry.status === 'confirmed');
+    const incomeTotal = confirmedEntries.filter((entry) => entry.type === 'income').reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    const expenseTotal = confirmedEntries.filter((entry) => entry.type === 'expense').reduce((sum, entry) => sum + Number(entry.amount || 0), 0);
+    const balance = incomeTotal - expenseTotal;
+    const pendingTotal = financeEntries.filter((entry) => entry.status === 'pending').reduce((sum, entry) => sum + (entry.type === 'income' ? Number(entry.amount || 0) : -Number(entry.amount || 0)), 0);
+    const workTotal = financeWorkLogs.reduce((sum, item) => sum + Number(item.total_amount || 0), 0);
+    const formatDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('pt-BR') : 'Sem data';
+    const categoryName = (id) => financeCategories.find((category) => category.id === id)?.name || 'Sem categoria';
+    const tabs = ['Visão geral', 'Lançamentos', 'Metas', 'Trabalho'];
+
+    return (
+      <div className="dashboard finance-page">
+        <section className="section">
+          <div className="section-heading">
+            <div>
+              <h2>Financeiro</h2>
+              <p>Organize receitas, despesas e o valor do seu trabalho como criador.</p>
+            </div>
+            <span className="period-label">Painel financeiro</span>
+          </div>
+
+          {financeError && <div className="finance-error">{financeError}</div>}
+          {financeLoading ? (
+            <div className="empty-state"><RefreshCw size={24} /><strong>Carregando financeiro...</strong></div>
+          ) : (
+            <>
+              <div className="finance-tabs">
+                {tabs.map((tab) => <button key={tab} className={`finance-tab ${financeTab === tab ? 'active' : ''}`} onClick={() => setFinanceTab(tab)}>{tab}</button>)}
+              </div>
+
+              {financeTab === 'Visão geral' && (
+                <>
+                  <div className="finance-stats-grid">
+                    <article className="finance-stat-card balance">
+                      <div className="finance-stat-heading"><span>Saldo confirmado</span><Wallet size={19} /></div>
+                      <strong>{money(balance)}</strong><small>Receitas menos despesas confirmadas</small>
+                    </article>
+                    <article className="finance-stat-card income">
+                      <div className="finance-stat-heading"><span>Receitas</span><TrendingUp size={19} /></div>
+                      <strong>{money(incomeTotal)}</strong><small>Entradas confirmadas</small>
+                    </article>
+                    <article className="finance-stat-card expense">
+                      <div className="finance-stat-heading"><span>Despesas</span><TrendingDown size={19} /></div>
+                      <strong>{money(expenseTotal)}</strong><small>Saídas confirmadas</small>
+                    </article>
+                    <article className="finance-stat-card pending">
+                      <div className="finance-stat-heading"><span>Em aberto</span><Receipt size={19} /></div>
+                      <strong>{money(pendingTotal)}</strong><small>Valores pendentes líquidos</small>
+                    </article>
+                  </div>
+
+                  <div className="finance-content-grid">
+                    <section className="finance-panel">
+                      <div className="finance-panel-heading"><div><h3>Últimos lançamentos</h3><p>Movimentações recentes da sua conta</p></div><button className="text-button" onClick={() => setFinanceTab('Lançamentos')}>Ver todos</button></div>
+                      {financeEntries.length ? <div className="finance-entry-list">{financeEntries.slice(0, 5).map((entry) => <div className="finance-entry-row" key={entry.id}><span className={`finance-entry-icon ${entry.type}`} >{entry.type === 'income' ? <ArrowUpRight size={17} /> : <ArrowDownRight size={17} />}</span><div className="finance-entry-info"><strong>{entry.description}</strong><small>{categoryName(entry.category_id)} · {formatDate(entry.entry_date)}</small></div><div className="finance-entry-value"><strong className={entry.type}>{entry.type === 'income' ? '+' : '−'} {money(entry.amount)}</strong><small>{entry.status === 'confirmed' ? 'Confirmado' : 'Pendente'}</small></div></div>)}</div> : <div className="empty-state"><Receipt size={25} /><strong>Nenhum lançamento ainda</strong><span>Adicione sua primeira receita ou despesa para começar.</span></div>}
+                    </section>
+                    <section className="finance-panel">
+                      <div className="finance-panel-heading"><div><h3>Metas financeiras</h3><p>Acompanhe seus objetivos</p></div><button className="text-button" onClick={() => setFinanceTab('Metas')}>Gerenciar</button></div>
+                      {financeGoals.length ? <div className="finance-goal-list">{financeGoals.slice(0, 4).map((goal) => { const percent = Math.min(100, Math.max(0, Number(goal.current_amount || 0) / Math.max(1, Number(goal.target_amount || 1)) * 100)); return <div className="finance-goal-item" key={goal.id}><div><strong>{goal.title}</strong><span>{money(goal.current_amount)} de {money(goal.target_amount)}</span></div><div className="finance-progress-track"><div className="finance-progress-fill" style={{ width: `${percent}%` }} /></div><small>{percent.toFixed(0)}% concluído</small></div>; })}</div> : <div className="empty-state"><PiggyBank size={25} /><strong>Crie sua primeira meta</strong><span>Planeje uma reserva, compra ou objetivo financeiro.</span></div>}
+                    </section>
+                  </div>
+                  <div className="finance-work-summary"><BriefcaseBusiness size={22} /><div><strong>{money(workTotal)} em serviços registrados</strong><span>Valor calculado a partir das horas e valores por hora lançados.</span></div><button className="text-button" onClick={() => setFinanceTab('Trabalho')}>Ver trabalho</button></div>
+                </>
+              )}
+
+              {financeTab === 'Lançamentos' && (
+                <div className="finance-content-grid finance-content-grid-wide">
+                  <section className="finance-panel">
+                    <div className="finance-panel-heading"><div><h3>Novo lançamento</h3><p>Registre uma receita ou despesa</p></div></div>
+                    <form className="finance-form" onSubmit={saveFinanceEntry}>
+                      <div className="finance-type-switch"><button type="button" className={financeEntryForm.type === 'income' ? 'selected income' : ''} onClick={() => setFinanceEntryForm((f) => ({ ...f, type: 'income' }))}><TrendingUp size={16} /> Receita</button><button type="button" className={financeEntryForm.type === 'expense' ? 'selected expense' : ''} onClick={() => setFinanceEntryForm((f) => ({ ...f, type: 'expense' }))}><TrendingDown size={16} /> Despesa</button></div>
+                      <label className="form-label">Descrição<input className="hub-input" value={financeEntryForm.description} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, description: e.target.value }))} placeholder="Ex.: pagamento de parceria" required /></label>
+                      <div className="form-grid"><label className="form-label">Valor (R$)<input className="hub-input" type="number" min="0.01" step="0.01" value={financeEntryForm.amount} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0,00" required /></label><label className="form-label">Data<input className="hub-input" type="date" value={financeEntryForm.entry_date} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, entry_date: e.target.value }))} required /></label></div>
+                      <div className="form-grid"><label className="form-label">Categoria<select className="hub-input" value={financeEntryForm.category_id} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, category_id: e.target.value }))}><option value="">Sem categoria</option>{financeCategories.filter((c) => c.type === financeEntryForm.type).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="form-label">Situação<select className="hub-input" value={financeEntryForm.status} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, status: e.target.value }))}><option value="confirmed">Confirmado</option><option value="pending">Pendente</option></select></label></div>
+                      <label className="form-label">Origem (opcional)<input className="hub-input" value={financeEntryForm.source} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, source: e.target.value }))} placeholder="Ex.: YouTube, cliente, assinatura" /></label>
+                      <label className="form-label">Observações<textarea className="hub-textarea" rows="2" value={financeEntryForm.notes} onChange={(e) => setFinanceEntryForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Detalhes adicionais..." /></label>
+                      <button className="primary-button" type="submit" disabled={financeSaving}><Plus size={16} /> {financeSaving ? 'Salvando...' : 'Adicionar lançamento'}</button>
+                    </form>
+                    <div className="finance-category-box"><h4><FolderPlus size={16} /> Criar categoria</h4><form className="finance-category-form" onSubmit={saveFinanceCategory}><input className="hub-input" value={financeCategoryForm.name} onChange={(e) => setFinanceCategoryForm((f) => ({ ...f, name: e.target.value }))} placeholder="Nome da categoria" /><select className="hub-input" value={financeCategoryForm.type} onChange={(e) => setFinanceCategoryForm((f) => ({ ...f, type: e.target.value }))}><option value="income">Receita</option><option value="expense">Despesa</option></select><button className="primary-button" type="submit" disabled={financeSaving}><Plus size={15} /></button></form>{financeCategories.length > 0 && <div className="finance-category-tags">{financeCategories.map((category) => <span key={category.id}>{category.name}</span>)}</div>}</div>
+                  </section>
+                  <section className="finance-panel">
+                    <div className="finance-panel-heading"><div><h3>Histórico</h3><p>{financeEntries.length} lançamento(s) registrados</p></div></div>
+                    {financeEntries.length ? <div className="finance-entry-list">{financeEntries.map((entry) => <div className="finance-entry-row" key={entry.id}><span className={`finance-entry-icon ${entry.type}`}>{entry.type === 'income' ? <ArrowUpRight size={17} /> : <ArrowDownRight size={17} />}</span><div className="finance-entry-info"><strong>{entry.description}</strong><small>{categoryName(entry.category_id)} · {formatDate(entry.entry_date)} · {entry.status === 'confirmed' ? 'Confirmado' : 'Pendente'}</small>{entry.source && <small>Origem: {entry.source}</small>}</div><div className="finance-entry-value"><strong className={entry.type}>{entry.type === 'income' ? '+' : '−'} {money(entry.amount)}</strong><button className="finance-delete-button" type="button" onClick={() => deleteFinanceEntry(entry.id)} title="Excluir lançamento"><Trash2 size={15} /></button></div></div>)}</div> : <div className="empty-state"><Receipt size={25} /><strong>Seu histórico está vazio</strong><span>Os lançamentos adicionados aparecerão aqui.</span></div>}
+                  </section>
+                </div>
+              )}
+
+              {financeTab === 'Metas' && (
+                <div className="finance-content-grid finance-content-grid-wide">
+                  <section className="finance-panel"><div className="finance-panel-heading"><div><h3>Nova meta financeira</h3><p>Defina quanto deseja guardar ou alcançar</p></div></div><form className="finance-form" onSubmit={saveFinanceGoal}><label className="form-label">Nome da meta<input className="hub-input" value={financeGoalForm.title} onChange={(e) => setFinanceGoalForm((f) => ({ ...f, title: e.target.value }))} placeholder="Ex.: comprar um novo computador" required /></label><div className="form-grid"><label className="form-label">Valor desejado (R$)<input className="hub-input" type="number" min="0.01" step="0.01" value={financeGoalForm.target_amount} onChange={(e) => setFinanceGoalForm((f) => ({ ...f, target_amount: e.target.value }))} required /></label><label className="form-label">Já guardado (R$)<input className="hub-input" type="number" min="0" step="0.01" value={financeGoalForm.current_amount} onChange={(e) => setFinanceGoalForm((f) => ({ ...f, current_amount: e.target.value }))} /></label></div><label className="form-label">Prazo (opcional)<input className="hub-input" type="date" value={financeGoalForm.deadline} onChange={(e) => setFinanceGoalForm((f) => ({ ...f, deadline: e.target.value }))} /></label><button className="primary-button" type="submit" disabled={financeSaving}><Plus size={16} /> Criar meta</button></form>
+                    <form className="finance-progress-form" onSubmit={addFinanceGoalProgress}><h4>Registrar progresso</h4><select className="hub-input" value={financeProgressGoal} onChange={(e) => setFinanceProgressGoal(e.target.value)} required><option value="">Selecione uma meta</option>{financeGoals.map((goal) => <option key={goal.id} value={goal.id}>{goal.title}</option>)}</select><div className="finance-category-form"><input className="hub-input" type="number" min="0.01" step="0.01" value={financeProgressValue} onChange={(e) => setFinanceProgressValue(e.target.value)} placeholder="Valor adicionado (R$)" required /><button className="primary-button" type="submit" disabled={financeSaving || !financeProgressGoal}>Adicionar</button></div></form></section>
+                  <section className="finance-panel"><div className="finance-panel-heading"><div><h3>Suas metas</h3><p>Progresso dos seus objetivos</p></div></div>{financeGoals.length ? <div className="finance-goal-list">{financeGoals.map((goal) => { const percent = Math.min(100, Math.max(0, Number(goal.current_amount || 0) / Math.max(1, Number(goal.target_amount || 1)) * 100)); return <div className="finance-goal-item finance-goal-large" key={goal.id}><div><strong>{goal.title}</strong><span>{money(goal.current_amount)} / {money(goal.target_amount)}</span></div><div className="finance-progress-track"><div className="finance-progress-fill" style={{ width: `${percent}%` }} /></div><small>{percent.toFixed(0)}% concluído {goal.deadline ? `· Prazo: ${formatDate(goal.deadline)}` : ''}</small></div>; })}</div> : <div className="empty-state"><PiggyBank size={25} /><strong>Nenhuma meta cadastrada</strong><span>Crie uma meta para acompanhar seu progresso.</span></div>}</section>
+                </div>
+              )}
+
+              {financeTab === 'Trabalho' && (
+                <div className="finance-content-grid finance-content-grid-wide"><section className="finance-panel"><div className="finance-panel-heading"><div><h3>Registrar trabalho</h3><p>Calcule o valor do seu tempo e dos serviços</p></div></div><form className="finance-form" onSubmit={saveFinanceWorkLog}><label className="form-label">Projeto ou cliente<input className="hub-input" value={financeWorkForm.project_name} onChange={(e) => setFinanceWorkForm((f) => ({ ...f, project_name: e.target.value }))} placeholder="Ex.: edição de vídeo" required /></label><label className="form-label">Descrição<textarea className="hub-textarea" rows="2" value={financeWorkForm.description} onChange={(e) => setFinanceWorkForm((f) => ({ ...f, description: e.target.value }))} placeholder="O que foi realizado?" /></label><div className="form-grid"><label className="form-label">Horas trabalhadas<input className="hub-input" type="number" min="0.01" step="0.01" value={financeWorkForm.hours} onChange={(e) => setFinanceWorkForm((f) => ({ ...f, hours: e.target.value }))} required /></label><label className="form-label">Valor por hora (R$)<input className="hub-input" type="number" min="0" step="0.01" value={financeWorkForm.hourly_rate} onChange={(e) => setFinanceWorkForm((f) => ({ ...f, hourly_rate: e.target.value }))} /></label></div><label className="form-label">Data<input className="hub-input" type="date" value={financeWorkForm.work_date} onChange={(e) => setFinanceWorkForm((f) => ({ ...f, work_date: e.target.value }))} required /></label><div className="finance-calculated-total">Total calculado <strong>{money(Number(financeWorkForm.hours || 0) * Number(financeWorkForm.hourly_rate || 0))}</strong></div><button className="primary-button" type="submit" disabled={financeSaving}><Plus size={16} /> Registrar trabalho</button></form></section><section className="finance-panel"><div className="finance-panel-heading"><div><h3>Histórico de trabalho</h3><p>{financeWorkLogs.length} registro(s) · Total {money(workTotal)}</p></div></div>{financeWorkLogs.length ? <div className="finance-entry-list">{financeWorkLogs.map((item) => <div className="finance-entry-row" key={item.id}><span className="finance-entry-icon work"><BriefcaseBusiness size={17} /></span><div className="finance-entry-info"><strong>{item.project_name}</strong><small>{formatDate(item.work_date)} · {Number(item.hours).toLocaleString('pt-BR')}h × {money(item.hourly_rate)}/h</small>{item.description && <small>{item.description}</small>}</div><div className="finance-entry-value"><strong>{money(item.total_amount)}</strong></div></div>)}</div> : <div className="empty-state"><BriefcaseBusiness size={25} /><strong>Nenhum trabalho registrado</strong><span>Registre horas e valores para acompanhar seus serviços.</span></div>}</section></div>
+              )}
+            </>
+          )}
+        </section>
+        <footer className="footer"><span>VICO HUB © 2026</span><span>Feito para criadores 💜</span></footer>
+      </div>
+    );
+  };
+
+  // =====================================================
   // NAVEGAÇÃO
   // =====================================================
 
@@ -3558,6 +3902,15 @@ useEffect(() => {
 
       case 'Metas':
         return <GoalsPage />;
+
+      case 'Financeiro':
+        return renderFinancePage();
+
+      case 'Gerenciador de equipe':
+        return <div className="dashboard"><section className="section"><div className="section-heading"><div><h2>Gerenciador de equipe</h2><p>Convide colaboradores e organize os projetos do seu time.</p></div></div><div className="empty-state"><Users size={28} /><strong>Próximo módulo em desenvolvimento</strong><span>A estrutura do banco já está preparada. Vamos integrar convites, membros e projetos na próxima etapa.</span></div></section></div>;
+
+      case 'Kanban':
+        return <div className="dashboard"><section className="section"><div className="section-heading"><div><h2>Kanban</h2><p>Organize tarefas e acompanhe a produção de conteúdo.</p></div></div><div className="empty-state"><LayoutDashboard size={28} /><strong>Próximo módulo em desenvolvimento</strong><span>A estrutura do banco já está preparada. Vamos integrar quadros, colunas e tarefas na próxima etapa.</span></div></section></div>;
 
       case 'Central de lives':
         return renderLivesPage();
