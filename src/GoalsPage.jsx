@@ -149,6 +149,7 @@ export default function GoalsPage() {
   const [period, setPeriod] = useState('week');
   const [showForm, setShowForm] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [showPlatformMenu, setShowPlatformMenu] = useState(false);
   const [progressInputs, setProgressInputs] = useState({});
   const [progressSaving, setProgressSaving] = useState({});
   const automaticLock = useRef(false);
