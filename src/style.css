@@ -1548,3 +1548,123 @@ button:focus-visible {
     font-size: 8px;
   }
 }
+
+/* =========================================================
+   VICO HUB — COMPATIBILIDADE SAFARI / iOS
+========================================================= */
+
+/* Altura correta em navegadores modernos */
+html {
+  min-height: 100%;
+  background: #10091c;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+/* Altura dinâmica quando as barras do Safari aparecem */
+@supports (height: 100dvh) {
+  body,
+  .app {
+    min-height: 100dvh;
+  }
+
+  .analytics-video-modal {
+    max-height: calc(100dvh - 20px);
+  }
+}
+
+/* Rolagem mais natural no iPhone */
+.main-content,
+.analytics-video-modal,
+.notification-popover {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Evita zoom automático ao tocar nos campos do iPhone */
+@media (max-width: 700px) {
+  input,
+  select,
+  textarea,
+  .hub-input,
+  .hub-textarea {
+    font-size: 16px;
+  }
+
+  /* Área segura superior */
+  .sidebar {
+    padding-top: calc(15px + env(safe-area-inset-top, 0px));
+  }
+
+  /* Área segura inferior */
+  .dashboard {
+    padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .footer {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Melhor experiência de toque */
+  button,
+  .nav-item,
+  .calendar-event {
+    touch-action: manipulation;
+  }
+
+  /* Modais respeitam a tela do iPhone */
+  .analytics-modal-backdrop {
+    padding:
+      calc(10px + env(safe-area-inset-top, 0px))
+      10px
+      calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .analytics-video-modal {
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    overflow-y: auto;
+  }
+}
+
+/* Evita que tabelas e conteúdos largos quebrem a página */
+.main-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+/* Rolagem horizontal somente nos elementos que precisam */
+.goal-video-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* Respeita a preferência de movimento reduzido */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
