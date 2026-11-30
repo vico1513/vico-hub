@@ -55,6 +55,13 @@ import {
   FolderPlus,
   ArrowUpRight,
   ArrowDownRight,
+  UserPlus,
+  Mail,
+  FolderKanban,
+  ShieldCheck,
+  Crown,
+  Building2,
+  CircleUserRound,
 } from 'lucide-react';
 
 const platforms = [
@@ -116,9 +123,9 @@ const navigation = [
   { name: 'Agendamentos', icon: Clock },
   { name: 'Analytics', icon: BarChart3 },
   { name: 'Metas', icon: Target },
-  { name: 'Financeiro', icon: Wallet },
+  { name: 'Financeiro', icon: Wallet, ownerOnly: true },
   { name: 'Gerenciador de equipe', icon: Users },
-  { name: 'Kanban', icon: LayoutDashboard },
+  { name: 'Central de Produção', icon: LayoutDashboard },
   { name: 'Central de lives', icon: Radio },
   { name: 'Vico AI', icon: Sparkles },
   { name: 'Configurações', icon: Settings },
@@ -137,6 +144,22 @@ const dateInput = (date) => {
 
 function App() {
   const [activePage, setActivePage] = useState('Visão geral');
+  const [authUserId, setAuthUserId] = useState('');
+  const isFinanceOwner = authUserId === '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5';
+  useEffect(() => {
+    let mounted = true;
+    const syncUser = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (mounted) setAuthUserId(user?.id || '');
+    };
+    syncUser();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const id = session?.user?.id || '';
+      setAuthUserId(id);
+      if (id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') setActivePage((page) => page === 'Financeiro' ? 'Visão geral' : page);
+    });
+    return () => { mounted = false; subscription.unsubscribe(); };
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 useEffect(() => {
   const mobileScreen = window.matchMedia('(max-width: 700px)');
@@ -216,6 +239,33 @@ useEffect(() => {
   const [financeWorkForm, setFinanceWorkForm] = useState({ project_name: '', description: '', hours: '', hourly_rate: '', work_date: dateInput(today) });
   const [financeProgressGoal, setFinanceProgressGoal] = useState('');
   const [financeProgressValue, setFinanceProgressValue] = useState('');
+
+  // =====================================================
+  // GERENCIADOR DE EQUIPE
+  // =====================================================
+  const [teams, setTeams] = useState([]);
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [teamMembers, setTeamMembers] = useState([]);
+  const [teamInvites, setTeamInvites] = useState([]);
+  const [teamProjects, setTeamProjects] = useState([]);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamSaving, setTeamSaving] = useState(false);
+  const [teamError, setTeamError] = useState('');
+  const [teamTab, setTeamTab] = useState('Visão geral');
+  const [teamForm, setTeamForm] = useState({ name: '', description: '' });
+  const [teamInviteForm, setTeamInviteForm] = useState({ email: '', role: 'editor' });
+  const [teamProjectForm, setTeamProjectForm] = useState({ name: '', description: '' });
+  const [teamCurrentUserId, setTeamCurrentUserId] = useState('');
+
+  // CENTRAL DE PRODUÇÃO (quadros e tarefas)
+  const [productionBoards, setProductionBoards] = useState([]);
+  const [productionBoardId, setProductionBoardId] = useState('');
+  const [productionColumns, setProductionColumns] = useState([]);
+  const [productionTasks, setProductionTasks] = useState([]);
+  const [productionLoading, setProductionLoading] = useState(false);
+  const [productionError, setProductionError] = useState('');
+  const [productionBoardName, setProductionBoardName] = useState('');
+  const [productionTaskForm, setProductionTaskForm] = useState({ title: '', description: '', priority: 'medium', due_date: '', column_id: '' });
 
   // Fecha automaticamente qualquer aviso após 4 segundos.
   useEffect(() => {
@@ -478,7 +528,7 @@ useEffect(() => {
       try {
         const { data: { user }, error: userError } = await supabase.auth.getUser();
         if (userError) throw userError;
-        if (!user) {
+        if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') {
           if (active) {
             setFinanceEntries([]);
             setFinanceCategories([]);
@@ -517,7 +567,7 @@ useEffect(() => {
   const getFinanceUser = async () => {
     const { data: { user }, error } = await supabase.auth.getUser();
     if (error) throw error;
-    if (!user) throw new Error('Entre na sua conta para usar o Financeiro.');
+    if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') throw new Error('O Financeiro é exclusivo da conta proprietária do Vico Hub.');
     return user;
   };
 
@@ -667,6 +717,236 @@ useEffect(() => {
   };
 
   // =====================================================
+  // CARREGAMENTO E AÇÕES DO GERENCIADOR DE EQUIPE
+  // =====================================================
+  useEffect(() => {
+    let active = true;
+    const loadTeams = async () => {
+      setTeamLoading(true);
+      setTeamError('');
+      try {
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (!user) {
+          if (active) {
+            setTeams([]);
+            setTeamCurrentUserId('');
+          }
+          return;
+        }
+        const { data, error } = await supabase.from('teams').select('*').order('created_at', { ascending: false });
+        if (error) throw error;
+        if (active) {
+          setTeamCurrentUserId(user.id);
+          setTeams(data || []);
+          setSelectedTeamId((current) => current || data?.[0]?.id || '');
+        }
+      } catch (error) {
+        if (active) setTeamError(error.message || 'Não foi possível carregar suas equipes.');
+      } finally {
+        if (active) setTeamLoading(false);
+      }
+    };
+    loadTeams();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSelectedTeam = async () => {
+      if (!selectedTeamId) {
+        setTeamMembers([]);
+        setTeamInvites([]);
+        setTeamProjects([]);
+        return;
+      }
+      setTeamLoading(true);
+      setTeamError('');
+      try {
+        const [membersResult, invitesResult, projectsResult] = await Promise.all([
+          supabase.from('team_members').select('*').eq('team_id', selectedTeamId).order('joined_at', { ascending: true }),
+          supabase.from('team_invites').select('*').eq('team_id', selectedTeamId).order('created_at', { ascending: false }),
+          supabase.from('team_projects').select('*').eq('team_id', selectedTeamId).order('created_at', { ascending: false }),
+        ]);
+        const firstError = membersResult.error || invitesResult.error || projectsResult.error;
+        if (firstError) throw firstError;
+        if (active) {
+          setTeamMembers(membersResult.data || []);
+          setTeamInvites(invitesResult.data || []);
+          setTeamProjects(projectsResult.data || []);
+        }
+      } catch (error) {
+        if (active) setTeamError(error.message || 'Não foi possível carregar os dados desta equipe.');
+      } finally {
+        if (active) setTeamLoading(false);
+      }
+    };
+    loadSelectedTeam();
+    return () => { active = false; };
+  }, [selectedTeamId]);
+
+  const getTeamUser = async () => {
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (error) throw error;
+    if (!user) throw new Error('Entre na sua conta para gerenciar equipes.');
+    return user;
+  };
+
+  const createTeam = async (event) => {
+    event.preventDefault();
+    if (!teamForm.name.trim()) return;
+    setTeamSaving(true);
+    setTeamError('');
+    try {
+      const user = await getTeamUser();
+      const { data, error } = await supabase.from('teams').insert({
+        owner_id: user.id,
+        name: teamForm.name.trim(),
+        description: teamForm.description.trim() || null,
+      }).select('*').single();
+      if (error) throw error;
+      setTeams((current) => [data, ...current]);
+      setSelectedTeamId(data.id);
+      setTeamForm({ name: '', description: '' });
+      // O criador também aparece na lista de membros como administrador.
+      const { error: memberError } = await supabase.from('team_members').insert({
+        team_id: data.id,
+        user_id: user.id,
+        role: 'admin',
+      });
+      if (memberError) {
+        console.warn('Equipe criada, mas não foi possível registrar o proprietário como membro:', memberError);
+      }
+    } catch (error) {
+      setTeamError(error.message || 'Não foi possível criar a equipe.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
+
+  const createTeamInvite = async (event) => {
+    event.preventDefault();
+    if (!selectedTeamId || !teamInviteForm.email.trim()) return;
+    setTeamSaving(true);
+    setTeamError('');
+    try {
+      const user = await getTeamUser();
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const { data, error } = await supabase.from('team_invites').insert({
+        team_id: selectedTeamId,
+        invited_by: user.id,
+        email: teamInviteForm.email.trim().toLowerCase(),
+        role: teamInviteForm.role,
+        expires_at: expiresAt,
+      }).select('*').single();
+      if (error) throw error;
+      setTeamInvites((current) => [data, ...current]);
+      setTeamInviteForm({ email: '', role: 'editor' });
+    } catch (error) {
+      setTeamError(error.message || 'Não foi possível registrar o convite.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
+
+  const createTeamProject = async (event) => {
+    event.preventDefault();
+    if (!selectedTeamId || !teamProjectForm.name.trim()) return;
+    setTeamSaving(true);
+    setTeamError('');
+    try {
+      const user = await getTeamUser();
+      const { data, error } = await supabase.from('team_projects').insert({
+        team_id: selectedTeamId,
+        name: teamProjectForm.name.trim(),
+        description: teamProjectForm.description.trim() || null,
+        status: 'active',
+        created_by: user.id,
+      }).select('*').single();
+      if (error) throw error;
+      setTeamProjects((current) => [data, ...current]);
+      setTeamProjectForm({ name: '', description: '' });
+    } catch (error) {
+      setTeamError(error.message || 'Não foi possível criar o projeto.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
+
+  // =====================================================
+  // CENTRAL DE PRODUÇÃO: QUADROS, COLUNAS E TAREFAS
+  // =====================================================
+  useEffect(() => {
+    let active = true;
+    const loadBoards = async () => {
+      if (!authUserId) { setProductionBoards([]); setProductionBoardId(''); return; }
+      setProductionLoading(true); setProductionError('');
+      const { data, error } = await supabase.from('kanban_boards').select('*').eq('user_id', authUserId).order('created_at', { ascending: false });
+      if (!active) return;
+      if (error) setProductionError(error.message);
+      else { setProductionBoards(data || []); setProductionBoardId((current) => current || data?.[0]?.id || ''); }
+      setProductionLoading(false);
+    };
+    loadBoards();
+    return () => { active = false; };
+  }, [authUserId]);
+
+  useEffect(() => {
+    let active = true;
+    const loadBoardContent = async () => {
+      if (!productionBoardId) { setProductionColumns([]); setProductionTasks([]); return; }
+      setProductionLoading(true); setProductionError('');
+      const [columns, tasks] = await Promise.all([
+        supabase.from('kanban_columns').select('*').eq('board_id', productionBoardId).order('position'),
+        supabase.from('kanban_tasks').select('*').eq('board_id', productionBoardId).order('position'),
+      ]);
+      if (!active) return;
+      if (columns.error || tasks.error) setProductionError(columns.error?.message || tasks.error?.message);
+      else { setProductionColumns(columns.data || []); setProductionTasks(tasks.data || []); }
+      setProductionLoading(false);
+    };
+    loadBoardContent();
+    return () => { active = false; };
+  }, [productionBoardId]);
+
+  const createProductionBoard = async (event) => {
+    event.preventDefault();
+    if (!authUserId || !productionBoardName.trim()) return;
+    setProductionLoading(true); setProductionError('');
+    try {
+      const { data: board, error } = await supabase.from('kanban_boards').insert({ user_id: authUserId, title: productionBoardName.trim(), description: 'Quadro de produção de conteúdo' }).select('*').single();
+      if (error) throw error;
+      const defaults = ['Ideias', 'A fazer', 'Em andamento', 'Concluído'];
+      const { data: cols, error: colError } = await supabase.from('kanban_columns').insert(defaults.map((title, index) => ({ board_id: board.id, title, position: index, color: ['purple','blue','orange','green'][index] }))).select('*');
+      if (colError) throw colError;
+      setProductionBoards((items) => [board, ...items]); setProductionBoardId(board.id); setProductionColumns(cols || []); setProductionTasks([]); setProductionBoardName('');
+    } catch (error) { setProductionError(error.message || 'Não foi possível criar o quadro.'); }
+    finally { setProductionLoading(false); }
+  };
+
+  const createProductionTask = async (event) => {
+    event.preventDefault();
+    if (!productionBoardId || !productionTaskForm.title.trim()) return;
+    try {
+      const columnId = productionTaskForm.column_id || productionColumns[0]?.id;
+      if (!columnId) throw new Error('Crie ou selecione um quadro com colunas.');
+      const { data, error } = await supabase.from('kanban_tasks').insert({ board_id: productionBoardId, column_id: columnId, title: productionTaskForm.title.trim(), description: productionTaskForm.description.trim() || null, priority: productionTaskForm.priority, due_date: productionTaskForm.due_date || null, position: productionTasks.length, created_by: authUserId }).select('*').single();
+      if (error) throw error;
+      setProductionTasks((items) => [...items, data]); setProductionTaskForm({ title: '', description: '', priority: 'medium', due_date: '', column_id: '' });
+    } catch (error) { setProductionError(error.message || 'Não foi possível criar a tarefa.'); }
+  };
+
+  const moveProductionTask = async (task, columnId) => {
+    const { data, error } = await supabase.from('kanban_tasks').update({ column_id: columnId, updated_at: new Date().toISOString() }).eq('id', task.id).select('*').single();
+    if (error) setProductionError(error.message); else setProductionTasks((items) => items.map((item) => item.id === task.id ? data : item));
+  };
+
+  const deleteProductionTask = async (taskId) => {
+    const { error } = await supabase.from('kanban_tasks').delete().eq('id', taskId);
+    if (error) setProductionError(error.message); else setProductionTasks((items) => items.filter((task) => task.id !== taskId));
+  };
+
+  // =====================================================
   // DADOS GERAIS
   // =====================================================
 
@@ -706,6 +986,7 @@ useEffect(() => {
   }, [posts, postSearch]);
 
   const changePage = (page) => {
+    if (page === 'Financeiro' && !isFinanceOwner) return;
     setActivePage(page);
     setNotificationOpen(false);
   };
@@ -3877,6 +4158,141 @@ useEffect(() => {
   };
 
   // =====================================================
+  // PÁGINA CENTRAL DE PRODUÇÃO
+  // =====================================================
+  const renderProductionPage = () => (
+    <div className="dashboard production-page">
+      <section className="section">
+        <div className="section-heading production-heading"><div><h2>Central de Produção</h2><p>Transforme ideias em tarefas e acompanhe cada etapa dos seus conteúdos.</p></div>
+          <select className="hub-input production-board-select" value={productionBoardId} onChange={(e) => setProductionBoardId(e.target.value)}><option value="">Selecione um quadro</option>{productionBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}</select>
+        </div>
+        {productionError && <div className="finance-error" role="alert">{productionError}</div>}
+        <div className="production-create-board"><form onSubmit={createProductionBoard}><input className="hub-input" value={productionBoardName} onChange={(e) => setProductionBoardName(e.target.value)} placeholder="Nome do novo quadro" maxLength={100} required /><button className="primary-button" type="submit" disabled={productionLoading}><Plus size={16}/> Criar quadro</button></form>
+        {productionBoards.length > 0 && <form className="production-task-form" onSubmit={createProductionTask}><input className="hub-input" value={productionTaskForm.title} onChange={(e) => setProductionTaskForm((f) => ({...f, title:e.target.value}))} placeholder="Título da tarefa" required/><select className="hub-input" value={productionTaskForm.column_id} onChange={(e) => setProductionTaskForm((f) => ({...f, column_id:e.target.value}))}><option value="">Primeira coluna</option>{productionColumns.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select><select className="hub-input" value={productionTaskForm.priority} onChange={(e) => setProductionTaskForm((f) => ({...f, priority:e.target.value}))}><option value="low">Prioridade baixa</option><option value="medium">Prioridade média</option><option value="high">Prioridade alta</option></select><input className="hub-input" type="date" value={productionTaskForm.due_date} onChange={(e) => setProductionTaskForm((f) => ({...f, due_date:e.target.value}))}/><button className="primary-button" type="submit"><Plus size={16}/> Adicionar tarefa</button></form>}</div>
+        {productionLoading ? <div className="empty-state"><RefreshCw size={24}/><strong>Carregando produção...</strong></div> : !productionBoards.length ? <div className="empty-state"><LayoutDashboard size={28}/><strong>Seu espaço de produção começa aqui</strong><span>Crie seu primeiro quadro para organizar ideias, tarefas e entregas.</span></div> : <div className="production-board-grid">{productionColumns.map((column) => <section className="production-column" key={column.id}><header><h3>{column.title}</h3><span>{productionTasks.filter((t) => t.column_id === column.id).length}</span></header><div className="production-task-list">{productionTasks.filter((task) => task.column_id === column.id).map((task) => <article className="production-task-card" key={task.id}><div className="production-task-top"><span className={`production-priority ${task.priority}`}>{({low:'Baixa',medium:'Média',high:'Alta'}[task.priority] || task.priority)}</span><button type="button" className="finance-delete-button" onClick={() => deleteProductionTask(task.id)} title="Excluir tarefa"><Trash2 size={14}/></button></div><strong>{task.title}</strong>{task.description && <p>{task.description}</p>}{task.due_date && <small>Prazo: {new Date(`${task.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</small>}<select className="hub-input" value={task.column_id || ''} onChange={(e) => moveProductionTask(task,e.target.value)} aria-label="Mover tarefa">{productionColumns.map((c) => <option key={c.id} value={c.id}>Mover para: {c.title}</option>)}</select></article>)}{!productionTasks.some((t) => t.column_id === column.id) && <p className="production-empty-column">Nenhuma tarefa nesta etapa.</p>}</div></section>)}</div>}
+      </section>
+    </div>
+  );
+
+  // =====================================================
+  // PÁGINA GERENCIADOR DE EQUIPE
+  // =====================================================
+  const renderTeamPage = () => {
+    const selectedTeam = teams.find((team) => team.id === selectedTeamId);
+    const isOwner = selectedTeam?.owner_id === teamCurrentUserId;
+    const currentMembership = teamMembers.find((member) => member.user_id === teamCurrentUserId);
+    const canManageTeam = isOwner || currentMembership?.role === 'admin' || currentMembership?.role === 'owner';
+    const activeInvites = teamInvites.filter((invite) => !invite.accepted_at && new Date(invite.expires_at).getTime() > Date.now());
+    const expiredInvites = teamInvites.filter((invite) => !invite.accepted_at && new Date(invite.expires_at).getTime() <= Date.now());
+    const tabs = ['Visão geral', 'Membros e convites', 'Projetos'];
+    const roleLabel = (role) => ({ admin: 'Administrador', owner: 'Proprietário', editor: 'Editor', viewer: 'Visualizador' }[role] || role);
+
+    return (
+      <div className="dashboard team-page">
+        <section className="section">
+          <div className="section-heading team-page-heading">
+            <div>
+              <h2>Gerenciador de Equipe</h2>
+              <p>Reúna colaboradores e organize os projetos do seu time em um só lugar.</p>
+            </div>
+            {teams.length > 0 && (
+              <select className="hub-input team-selector" value={selectedTeamId} onChange={(event) => setSelectedTeamId(event.target.value)} aria-label="Selecionar equipe">
+                {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
+            )}
+          </div>
+
+          {teamError && <div className="finance-error" role="alert">{teamError}</div>}
+
+          <div className="team-create-panel">
+            <div className="team-panel-heading">
+              <span className="team-panel-icon"><Building2 size={20} /></span>
+              <div><h3>Criar uma equipe</h3><p>Comece um espaço de trabalho para seus colaboradores.</p></div>
+            </div>
+            <form className="team-create-form" onSubmit={createTeam}>
+              <label className="form-label">Nome da equipe<input className="hub-input" value={teamForm.name} onChange={(event) => setTeamForm((form) => ({ ...form, name: event.target.value }))} placeholder="Ex.: Equipe Vico Hub" maxLength={80} required /></label>
+              <label className="form-label">Descrição (opcional)<input className="hub-input" value={teamForm.description} onChange={(event) => setTeamForm((form) => ({ ...form, description: event.target.value }))} placeholder="O que essa equipe vai produzir?" maxLength={240} /></label>
+              <button className="primary-button" type="submit" disabled={teamSaving}><Plus size={16} /> Criar equipe</button>
+            </form>
+          </div>
+
+          {teamLoading ? (
+            <div className="empty-state"><RefreshCw size={24} /><strong>Carregando equipe...</strong><span>Estamos buscando os membros, convites e projetos.</span></div>
+          ) : !teams.length ? (
+            <div className="empty-state team-empty"><Users size={28} /><strong>Você ainda não tem uma equipe</strong><span>Crie sua primeira equipe acima para começar a organizar colaboradores e projetos.</span></div>
+          ) : selectedTeam ? (
+            <>
+              <div className="team-summary-card">
+                <div className="team-summary-icon"><Users size={25} /></div>
+                <div className="team-summary-info"><span>ESPAÇO DE TRABALHO</span><h3>{selectedTeam.name}</h3><p>{selectedTeam.description || 'Sem descrição cadastrada.'}</p></div>
+                <div className="team-summary-count"><strong>{teamMembers.length || (isOwner ? 1 : 0)}</strong><span>membro(s)</span></div>
+              </div>
+
+              <div className="team-tabs" role="tablist" aria-label="Seções da equipe">
+                {tabs.map((tab) => <button type="button" key={tab} role="tab" aria-selected={teamTab === tab} className={`team-tab ${teamTab === tab ? 'active' : ''}`} onClick={() => setTeamTab(tab)}>{tab}</button>)}
+              </div>
+
+              {teamTab === 'Visão geral' && (
+                <div className="team-overview-grid">
+                  <article className="team-info-card"><span className="team-info-icon"><CircleUserRound size={19} /></span><strong>{teamMembers.length || (isOwner ? 1 : 0)}</strong><h4>Membros</h4><p>Pessoas registradas nesta equipe.</p></article>
+                  <article className="team-info-card"><span className="team-info-icon"><Mail size={19} /></span><strong>{activeInvites.length}</strong><h4>Convites pendentes</h4><p>Convites ainda dentro do prazo de validade.</p></article>
+                  <article className="team-info-card"><span className="team-info-icon"><FolderKanban size={19} /></span><strong>{teamProjects.length}</strong><h4>Projetos</h4><p>Projetos vinculados a esta equipe.</p></article>
+                  <article className="team-info-card"><span className="team-info-icon"><ShieldCheck size={19} /></span><strong>{canManageTeam ? 'Acesso administrativo' : 'Acesso de membro'}</strong><h4>Seu nível de acesso</h4><p>{canManageTeam ? 'Você pode administrar a equipe.' : 'Você participa desta equipe.'}</p></article>
+                </div>
+              )}
+
+              {teamTab === 'Membros e convites' && (
+                <div className="team-content-grid">
+                  <section className="team-panel">
+                    <div className="team-panel-heading"><span className="team-panel-icon"><UserPlus size={20} /></span><div><h3>Convidar colaborador</h3><p>Registre um convite para alguém participar da equipe.</p></div></div>
+                    {canManageTeam ? (
+                      <form className="team-form" onSubmit={createTeamInvite}>
+                        <label className="form-label">E-mail do colaborador<input className="hub-input" type="email" value={teamInviteForm.email} onChange={(event) => setTeamInviteForm((form) => ({ ...form, email: event.target.value }))} placeholder="colaborador@email.com" required /></label>
+                        <label className="form-label">Permissão<select className="hub-input" value={teamInviteForm.role} onChange={(event) => setTeamInviteForm((form) => ({ ...form, role: event.target.value }))}><option value="editor">Editor — pode colaborar</option><option value="viewer">Visualizador — somente consulta</option><option value="admin">Administrador — gerencia a equipe</option></select></label>
+                        <button className="primary-button" type="submit" disabled={teamSaving}><Mail size={16} /> Registrar convite</button>
+                        <p className="helper-text">O convite fica registrado por 7 dias. O envio automático de e-mail e a aceitação pelo link ainda precisam de uma função segura no servidor.</p>
+                      </form>
+                    ) : <div className="team-permission-note"><ShieldCheck size={18} /> Apenas o proprietário ou um administrador pode convidar pessoas.</div>}
+                  </section>
+                  <section className="team-panel">
+                    <div className="team-panel-heading"><div><h3>Membros da equipe</h3><p>Contas vinculadas a este espaço de trabalho.</p></div><span className="team-count-pill">{teamMembers.length}</span></div>
+                    <div className="team-list">
+                      {isOwner && !teamMembers.some((member) => member.user_id === teamCurrentUserId) && <div className="team-person-row"><span className="team-person-avatar"><Crown size={17} /></span><div className="team-person-info"><strong>Você · Proprietário</strong><small>Conta proprietária da equipe</small></div><span className="team-role-pill admin">Proprietário</span></div>}
+                      {teamMembers.map((member) => <div className="team-person-row" key={member.id}><span className="team-person-avatar"><CircleUserRound size={18} /></span><div className="team-person-info"><strong>{member.user_id === teamCurrentUserId ? 'Você' : `Membro ${member.user_id.slice(0, 8)}`}</strong><small>Entrou em {member.joined_at ? new Date(member.joined_at).toLocaleDateString('pt-BR') : 'data não informada'}</small></div><span className={`team-role-pill ${member.role === 'admin' ? 'admin' : ''}`}>{roleLabel(member.role)}</span></div>)}
+                      {!teamMembers.length && !isOwner && <div className="empty-state"><Users size={22} /><strong>Nenhum membro visível</strong><span>Os membros aparecerão aqui quando estiverem vinculados à equipe.</span></div>}
+                    </div>
+                    <div className="team-invite-list-heading"><h4>Convites registrados</h4><span>{activeInvites.length} pendente(s)</span></div>
+                    {teamInvites.length ? <div className="team-list">{teamInvites.map((invite) => { const expired = !invite.accepted_at && new Date(invite.expires_at).getTime() <= Date.now(); return <div className="team-invite-row" key={invite.id}><span className="team-person-avatar"><Mail size={17} /></span><div className="team-person-info"><strong>{invite.email}</strong><small>{roleLabel(invite.role)} · expira em {new Date(invite.expires_at).toLocaleDateString('pt-BR')}</small></div><span className={`team-role-pill ${invite.accepted_at ? 'accepted' : expired ? 'expired' : ''}`}>{invite.accepted_at ? 'Aceito' : expired ? 'Expirado' : 'Pendente'}</span></div>; })}</div> : <p className="team-muted-note">Nenhum convite registrado ainda.</p>}
+                  </section>
+                </div>
+              )}
+
+              {teamTab === 'Projetos' && (
+                <div className="team-content-grid">
+                  <section className="team-panel">
+                    <div className="team-panel-heading"><span className="team-panel-icon"><FolderKanban size={20} /></span><div><h3>Novo projeto</h3><p>Organize uma frente de trabalho da equipe.</p></div></div>
+                    <form className="team-form" onSubmit={createTeamProject}>
+                      <label className="form-label">Nome do projeto<input className="hub-input" value={teamProjectForm.name} onChange={(event) => setTeamProjectForm((form) => ({ ...form, name: event.target.value }))} placeholder="Ex.: Produção de vídeos" maxLength={100} required /></label>
+                      <label className="form-label">Descrição<textarea className="hub-textarea" rows="3" value={teamProjectForm.description} onChange={(event) => setTeamProjectForm((form) => ({ ...form, description: event.target.value }))} placeholder="Descreva o objetivo deste projeto..." /></label>
+                      <button className="primary-button" type="submit" disabled={teamSaving || !canManageTeam}><Plus size={16} /> Criar projeto</button>
+                      {!canManageTeam && <p className="helper-text">Somente administradores podem criar projetos nesta versão.</p>}
+                    </form>
+                  </section>
+                  <section className="team-panel">
+                    <div className="team-panel-heading"><div><h3>Projetos da equipe</h3><p>{teamProjects.length} projeto(s) cadastrado(s).</p></div></div>
+                    {teamProjects.length ? <div className="team-project-list">{teamProjects.map((project) => <article className="team-project-card" key={project.id}><span className="team-project-icon"><FolderKanban size={19} /></span><div><strong>{project.name}</strong><p>{project.description || 'Sem descrição.'}</p><small>{project.status === 'active' ? 'Em andamento' : project.status}</small></div></article>)}</div> : <div className="empty-state"><FolderKanban size={24} /><strong>Nenhum projeto cadastrado</strong><span>Crie o primeiro projeto para organizar as atividades da equipe.</span></div>}
+                  </section>
+                </div>
+              )}
+            </>
+          ) : null}
+        </section>
+        <footer className="footer"><span>VICO HUB © 2026</span><span>Feito para criadores 💜</span></footer>
+      </div>
+    );
+  };
+
+  // =====================================================
   // NAVEGAÇÃO
   // =====================================================
 
@@ -3904,13 +4320,13 @@ useEffect(() => {
         return <GoalsPage />;
 
       case 'Financeiro':
-        return renderFinancePage();
+        return isFinanceOwner ? renderFinancePage() : renderOverview();
 
       case 'Gerenciador de equipe':
-        return <div className="dashboard"><section className="section"><div className="section-heading"><div><h2>Gerenciador de equipe</h2><p>Convide colaboradores e organize os projetos do seu time.</p></div></div><div className="empty-state"><Users size={28} /><strong>Próximo módulo em desenvolvimento</strong><span>A estrutura do banco já está preparada. Vamos integrar convites, membros e projetos na próxima etapa.</span></div></section></div>;
+        return renderTeamPage();
 
-      case 'Kanban':
-        return <div className="dashboard"><section className="section"><div className="section-heading"><div><h2>Kanban</h2><p>Organize tarefas e acompanhe a produção de conteúdo.</p></div></div><div className="empty-state"><LayoutDashboard size={28} /><strong>Próximo módulo em desenvolvimento</strong><span>A estrutura do banco já está preparada. Vamos integrar quadros, colunas e tarefas na próxima etapa.</span></div></section></div>;
+      case 'Central de Produção':
+        return renderProductionPage();
 
       case 'Central de lives':
         return renderLivesPage();
@@ -3976,7 +4392,7 @@ useEffect(() => {
         {!sidebarCollapsed && <div className="menu-label">MENU PRINCIPAL</div>}
 
         <nav className="navigation">
-          {navigation.map((item) => {
+          {navigation.filter((item) => !item.ownerOnly || isFinanceOwner).map((item) => {
             const Icon = item.icon;
 
             return (
