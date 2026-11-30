@@ -253,9 +253,10 @@ export default function GoalsPage() {
     }));
   }, [form.platform]);
 
-  // Metas do YouTube usam o acumulado desde a criação, não o período do recap.
+  // Cada meta automática consulta somente os dados desde sua própria criação.
   useEffect(() => {
     if (!analytics || !goals.length || automaticLock.current) return;
+
     const active = goals.filter(
       (g) =>
         (g.platform || 'youtube') === 'youtube' &&
@@ -269,50 +270,75 @@ export default function GoalsPage() {
 
     (async () => {
       try {
-        const firstDate = active
-          .map((g) => String(g.created_at).slice(0, 10))
-          .sort()[0];
-
+        // O YouTube costuma disponibilizar os relatórios diários com atraso.
+        // Por segurança, consultamos até ontem e aguardamos dados de hoje.
         const end = new Date();
         end.setDate(end.getDate() - 1);
         const endDate = day(end);
 
-        // O Analytics do YouTube só pode ser consultado com um intervalo válido.
-        // Metas criadas hoje aguardam até existir pelo menos um dia de dados.
-        if (firstDate > endDate) {
-          console.info(
-            'Metas automáticas aguardando os primeiros dados disponíveis do YouTube.'
-          );
-          return;
+        // Agrupar metas pela data de criação evita chamadas repetidas quando
+        // várias metas foram criadas no mesmo dia.
+        const goalsByStartDate = new Map();
+        for (const goal of active) {
+          const startDate = String(goal.created_at || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+            console.warn('Meta automática sem data de criação válida:', goal.id);
+            continue;
+          }
+          if (startDate > endDate) {
+            console.info(
+              `Meta "${goal.title}" aguardando os primeiros dados diários do YouTube.`
+            );
+            continue;
+          }
+          if (!goalsByStartDate.has(startDate)) {
+            goalsByStartDate.set(startDate, []);
+          }
+          goalsByStartDate.get(startDate).push(goal);
         }
 
-        const result = await supabase.functions.invoke('youtube-analytics', {
-          body: { startDate: firstDate, endDate },
-        });
+        const groups = [...goalsByStartDate.entries()];
+        const reports = await Promise.all(
+          groups.map(async ([startDate, groupedGoals]) => {
+            const result = await supabase.functions.invoke('youtube-analytics', {
+              body: { startDate, endDate },
+            });
 
-        if (result.error) throw result.error;
-        if (!result.data?.success)
-          throw new Error(
-            result.data?.error ||
-              'Não foi possível obter o acumulado do YouTube.'
-          );
+            if (result.error) throw result.error;
+            if (!result.data?.success) {
+              throw new Error(
+                result.data?.error ||
+                  `Não foi possível atualizar as metas desde ${startDate}.`
+              );
+            }
 
-        const totals = sumDaily(result.data.dailyStats || []);
-        const values = {
-          views: totals.views,
-          subscribers: totals.subscribersGained,
-          watchTimeMinutes: totals.watchTimeMinutes,
-          likes: totals.likes || Number(result.data.overview?.likes || 0),
-          comments:
-            totals.comments || Number(result.data.overview?.comments || 0),
-          shares: totals.shares || Number(result.data.overview?.shares || 0),
-        };
+            const totals = sumDaily(result.data.dailyStats || []);
+            const overview = result.data.overview || {};
+            const values = {
+              views: totals.views,
+              subscribers: totals.subscribersGained,
+              watchTimeMinutes: totals.watchTimeMinutes,
+              // A função fornece essas três métricas no resumo do período,
+              // não em dailyStats. Como a consulta é individual por data,
+              // o total também respeita a criação de cada meta.
+              likes: Number(overview.likes || 0),
+              comments: Number(overview.comments || 0),
+              shares: Number(overview.shares || 0),
+            };
 
+            return groupedGoals.map((goal) => ({ goal, value: values[goal.metric] }));
+          })
+        );
+
+        const updates = reports.flat();
         const changed = [];
-        for (const goal of active) {
+
+        for (const item of updates) {
           if (cancelled) break;
-          const value = Number(values[goal.metric]);
+          const { goal, value: rawValue } = item;
+          const value = Number(rawValue);
           if (!Number.isFinite(value)) continue;
+
           const done = value >= Number(goal.target_value);
           if (value === Number(goal.current_value || 0) && !done) continue;
 
@@ -337,12 +363,13 @@ export default function GoalsPage() {
 
           changed.push({ ...goal, ...payload });
 
-          if (done)
+          if (done) {
             await notify(
               'Meta concluída! 🎉',
               `Você alcançou "${goal.title}" no YouTube. Parabéns!`,
               `goal_completed:${goal.id}`
             );
+          }
         }
 
         if (!cancelled && changed.length) {
@@ -352,8 +379,9 @@ export default function GoalsPage() {
         }
       } catch (err) {
         console.error('Erro ao atualizar metas automáticas:', err);
-        if (!cancelled)
+        if (!cancelled) {
           setError(`Erro ao atualizar metas automáticas: ${err.message}`);
+        }
       } finally {
         automaticLock.current = false;
       }
