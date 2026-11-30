@@ -269,6 +269,9 @@ useEffect(() => {
   const [productionBoardName, setProductionBoardName] = useState('');
   const [productionTaskForm, setProductionTaskForm] = useState({ title: '', description: '', script_text: '', original_video_url: '', content_platform: 'YouTube', content_format: 'Vídeo', priority: 'medium', due_date: '', column_id: '' });
   const [productionDraggedTaskId, setProductionDraggedTaskId] = useState('');
+  const [selectedProductionTask, setSelectedProductionTask] = useState(null);
+  const [productionPreviewUrls, setProductionPreviewUrls] = useState({ original: '', edited: '', thumbnail: '' });
+  const [productionPreviewLoading, setProductionPreviewLoading] = useState(false);
 
   // Fecha automaticamente qualquer aviso após 4 segundos.
   useEffect(() => {
@@ -1040,6 +1043,21 @@ useEffect(() => {
     }
     if (newWindow) newWindow.location.href = data.signedUrl;
     else window.location.href = data.signedUrl;
+  };
+
+  const openProductionTaskDetails = async (task) => {
+    setSelectedProductionTask(task);
+    setProductionPreviewUrls({ original: task.original_video_url || '', edited: task.edited_video_url || '', thumbnail: task.thumbnail_url || '' });
+    setProductionPreviewLoading(true);
+    const fields = [['original', task.original_video_path], ['edited', task.edited_video_path], ['thumbnail', task.thumbnail_path]];
+    const urls = { original: task.original_video_url || '', edited: task.edited_video_url || '', thumbnail: task.thumbnail_url || '' };
+    for (const [key, path] of fields) {
+      if (!path) continue;
+      const { data, error } = await supabase.storage.from('production-files').createSignedUrl(path, 3600);
+      if (!error && data?.signedUrl) urls[key] = data.signedUrl;
+    }
+    setProductionPreviewUrls(urls);
+    setProductionPreviewLoading(false);
   };
 
   useEffect(() => {
@@ -4288,7 +4306,8 @@ useEffect(() => {
       return boardOwner || ['creator', 'admin', 'owner'].includes(memberRole);
     };
     const canCreateContent = boardOwner || memberRole === 'creator';
-    const visibleColumns = productionColumns.filter((column) => canSeeProductionColumn(column.title));
+    const stageOrder = ['Ideias', 'Aguardando gravação', 'Aguardando edição', 'Aguardando thumb', 'Aguardando publicação', 'Publicado'];
+    const visibleColumns = productionColumns.filter((column) => canSeeProductionColumn(column.title)).sort((a, b) => stageOrder.indexOf(a.title) - stageOrder.indexOf(b.title));
     const stageId = (name) => productionColumns.find((column) => column.title === name)?.id;
     const nextAction = (task, column) => {
       if (column.title === 'Aguardando gravação' && (boardOwner || memberRole === 'creator') && (task.original_video_path || task.original_video_url)) return { label: 'Enviar para edição', target: 'Aguardando edição' };
@@ -4335,7 +4354,7 @@ useEffect(() => {
                       {columnTasks.map((task) => {
                         const action = nextAction(task, column);
                         return (
-                          <article className="production-task-card" key={task.id} draggable onDragStart={(event) => { event.dataTransfer.setData('text/plain', task.id); setProductionDraggedTaskId(task.id); }} onDragEnd={() => setProductionDraggedTaskId('')}>
+                          <article className="production-task-card" key={task.id} draggable onClick={(event) => { if (event.target.closest('button,a,input,label,summary')) return; openProductionTaskDetails(task); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') openProductionTaskDetails(task); }} role="button" tabIndex={0} aria-label={`Abrir conteúdo ${task.title}`} onDragStart={(event) => { event.dataTransfer.setData('text/plain', task.id); setProductionDraggedTaskId(task.id); }} onDragEnd={() => setProductionDraggedTaskId('')}>
                             <div className="production-task-top"><span className={`production-priority ${task.priority}`}>{({ low: 'Baixa', medium: 'Média', high: 'Alta' }[task.priority] || 'Normal')}</span><span className="production-content-format">{task.content_platform || 'YouTube'} · {task.content_format || 'Vídeo'}</span>{boardOwner && <button type="button" className="finance-delete-button" onClick={() => deleteProductionTask(task.id)} title="Excluir conteúdo"><Trash2 size={14} /></button>}</div>
                             <strong>{task.title}</strong>
                             {task.description && <p>{task.description}</p>}
@@ -4361,6 +4380,35 @@ useEffect(() => {
                   </section>
                 );
               })}
+            </div>
+          )}
+          {selectedProductionTask && (
+            <div className="production-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedProductionTask(null); }}>
+              <section className="production-task-modal" role="dialog" aria-modal="true" aria-label={`Conteúdo: ${selectedProductionTask.title}`}>
+                <header className="production-modal-header">
+                  <div><span className="production-modal-eyebrow">DETALHES DO CONTEÚDO</span><h2>{selectedProductionTask.title}</h2><p>{selectedProductionTask.content_platform || 'YouTube'} · {selectedProductionTask.content_format || 'Vídeo'} · {selectedProductionTask.production_status || 'Em produção'}</p></div>
+                  <button type="button" className="production-modal-close" onClick={() => setSelectedProductionTask(null)} aria-label="Fechar"><X size={20} /></button>
+                </header>
+                <div className="production-modal-body">
+                  <div className="production-modal-main">
+                    <div className="production-video-preview">
+                      {productionPreviewLoading ? <div className="production-preview-placeholder"><RefreshCw size={24} />Preparando vídeo...</div> : productionPreviewUrls.edited || productionPreviewUrls.original ? <video controls playsInline preload="metadata" src={productionPreviewUrls.edited || productionPreviewUrls.original}>Seu navegador não conseguiu reproduzir este vídeo.</video> : <div className="production-preview-placeholder"><Video size={30} /><strong>Nenhum vídeo anexado</strong><span>O vídeo aparecerá aqui quando for enviado.</span></div>}
+                    </div>
+                    {selectedProductionTask.description && <div className="production-modal-panel"><h3>Descrição</h3><p>{selectedProductionTask.description}</p></div>}
+                    {selectedProductionTask.script_text && <div className="production-modal-panel"><h3><FileText size={16} /> Roteiro</h3><p className="production-modal-script">{selectedProductionTask.script_text}</p></div>}
+                  </div>
+                  <aside className="production-modal-sidebar">
+                    <div className="production-modal-panel"><h3>Arquivos do conteúdo</h3>
+                      {productionPreviewUrls.original && <a className="production-file-link" href={productionPreviewUrls.original} target="_blank" rel="noreferrer"><Video size={14} /> Vídeo original</a>}
+                      {productionPreviewUrls.edited && <a className="production-file-link" href={productionPreviewUrls.edited} target="_blank" rel="noreferrer"><Video size={14} /> Vídeo editado</a>}
+                      {productionPreviewUrls.thumbnail && <a className="production-file-link" href={productionPreviewUrls.thumbnail} target="_blank" rel="noreferrer"><Eye size={14} /> Abrir thumbnail</a>}
+                      {productionPreviewUrls.thumbnail && <img className="production-modal-thumbnail" src={productionPreviewUrls.thumbnail} alt="Thumbnail do conteúdo" />}
+                      {!productionPreviewUrls.original && !productionPreviewUrls.edited && !productionPreviewUrls.thumbnail && <p className="production-modal-muted">Nenhum arquivo anexado ainda.</p>}
+                    </div>
+                    <div className="production-modal-panel"><h3>Informações</h3><p><strong>Prioridade:</strong> {{ low: 'Baixa', medium: 'Média', high: 'Alta' }[selectedProductionTask.priority] || 'Normal'}</p><p><strong>Etapa:</strong> {selectedProductionTask.production_status || 'Em produção'}</p>{selectedProductionTask.due_date && <p><strong>Prazo:</strong> {new Date(`${selectedProductionTask.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</p>}{selectedProductionTask.published_url && <a className="production-file-link" href={selectedProductionTask.published_url} target="_blank" rel="noreferrer"><ArrowUpRight size={14} /> Ver publicação</a>}</div>
+                  </aside>
+                </div>
+              </section>
             </div>
           )}
         </section>
