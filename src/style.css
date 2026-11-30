@@ -1134,6 +1134,7 @@ button:focus-visible {
   color: #d8b4fe;
 }
 .goal-item > small {
+  
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1746,5 +1747,66 @@ button {
 
   .notification-popover {
     max-width: calc(100vw - 24px);
+  }
+}
+
+/* =========================================
+   NAVEGAÇÃO MOBILE — VICO HUB
+========================================= */
+
+@media (max-width: 700px) {
+  .sidebar {
+    position: relative;
+    padding: 14px 14px 12px;
+    gap: 0;
+  }
+
+  .brand {
+    margin-bottom: 14px;
+  }
+
+  /* Esconde o botão de recolher menu no celular */
+  .sidebar > button.nav-item {
+    display: none;
+  }
+
+  .menu-label {
+    display: none;
+  }
+
+  /* Menu que desliza horizontalmente */
+  .navigation {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 0 7px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .navigation::-webkit-scrollbar {
+    display: none;
+  }
+
+  .navigation .nav-item {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 42px;
+    padding: 10px 13px;
+    border-radius: 10px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .navigation .nav-item.active {
+    box-shadow: inset 0 -2px 0 #a855f7;
+  }
+
+  .sidebar-bottom {
+    display: none;
   }
 }
