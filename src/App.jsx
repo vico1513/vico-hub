@@ -211,6 +211,7 @@ useEffect(() => {
 
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [notificationRead, setNotificationRead] = useState(false);
+  const [productionNotifications, setProductionNotifications] = useState([]);
   const [noticeProgress, setNoticeProgress] = useState(100);
 
   const [theme, setTheme] = useState('Escuro');
@@ -244,6 +245,7 @@ useEffect(() => {
   // GERENCIADOR DE EQUIPE
   // =====================================================
   const [teams, setTeams] = useState([]);
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [teamMembers, setTeamMembers] = useState([]);
   const [teamInvites, setTeamInvites] = useState([]);
@@ -265,7 +267,8 @@ useEffect(() => {
   const [productionLoading, setProductionLoading] = useState(false);
   const [productionError, setProductionError] = useState('');
   const [productionBoardName, setProductionBoardName] = useState('');
-  const [productionTaskForm, setProductionTaskForm] = useState({ title: '', description: '', priority: 'medium', due_date: '', column_id: '' });
+  const [productionTaskForm, setProductionTaskForm] = useState({ title: '', description: '', script_text: '', original_video_url: '', content_platform: 'YouTube', content_format: 'Vídeo', priority: 'medium', due_date: '', column_id: '' });
+  const [productionDraggedTaskId, setProductionDraggedTaskId] = useState('');
 
   // Fecha automaticamente qualquer aviso após 4 segundos.
   useEffect(() => {
@@ -744,7 +747,7 @@ useEffect(() => {
       } catch (error) {
         if (active) setTeamError(error.message || 'Não foi possível carregar suas equipes.');
       } finally {
-        if (active) setTeamLoading(false);
+        if (active) { setTeamLoading(false); setTeamsLoaded(true); }
       }
     };
     loadTeams();
@@ -849,6 +852,20 @@ useEffect(() => {
     }
   };
 
+  const updateTeamMemberRole = async (memberId, role) => {
+    setTeamSaving(true);
+    setTeamError('');
+    try {
+      const { data, error } = await supabase.from('team_members').update({ role }).eq('id', memberId).select('*').single();
+      if (error) throw error;
+      setTeamMembers((members) => members.map((member) => member.id === memberId ? data : member));
+    } catch (error) {
+      setTeamError(error.message || 'Não foi possível atualizar a função do membro.');
+    } finally {
+      setTeamSaving(false);
+    }
+  };
+
   const createTeamProject = async (event) => {
     event.preventDefault();
     if (!selectedTeamId || !teamProjectForm.name.trim()) return;
@@ -874,22 +891,65 @@ useEffect(() => {
   };
 
   // =====================================================
-  // CENTRAL DE PRODUÇÃO: QUADROS, COLUNAS E TAREFAS
+  // CENTRAL DE PRODUÇÃO: FLUXO DE CONTEÚDO
   // =====================================================
   useEffect(() => {
     let active = true;
     const loadBoards = async () => {
       if (!authUserId) { setProductionBoards([]); setProductionBoardId(''); return; }
+      if (!teamsLoaded) return;
       setProductionLoading(true); setProductionError('');
-      const { data, error } = await supabase.from('kanban_boards').select('*').eq('user_id', authUserId).order('created_at', { ascending: false });
-      if (!active) return;
-      if (error) setProductionError(error.message);
-      else { setProductionBoards(data || []); setProductionBoardId((current) => current || data?.[0]?.id || ''); }
-      setProductionLoading(false);
+      try {
+        let query = supabase.from('kanban_boards').select('*').order('created_at', { ascending: false });
+        if (selectedTeamId) query = query.or(`user_id.eq.${authUserId},team_id.eq.${selectedTeamId}`);
+        else query = query.eq('user_id', authUserId);
+        const { data, error } = await query;
+        if (error) throw error;
+        if (!active) return;
+        let boards = data || [];
+        if (selectedTeamId && boards.length) {
+          const selectedTeam = teams.find((team) => team.id === selectedTeamId);
+          const personalBoard = boards.find((board) => board.user_id === authUserId && !board.team_id);
+          if (selectedTeam?.owner_id === authUserId && personalBoard) {
+            const { data: linkedBoard, error: linkError } = await supabase.from('kanban_boards').update({ team_id: selectedTeamId }).eq('id', personalBoard.id).select('*').single();
+            if (!linkError && linkedBoard) boards = boards.map((board) => board.id === linkedBoard.id ? linkedBoard : board);
+          }
+        }
+        if (!boards.length) {
+          const selectedTeam = teams.find((team) => team.id === selectedTeamId);
+          const canCreateBoard = !selectedTeamId || selectedTeam?.owner_id === authUserId;
+          if (canCreateBoard) {
+            const { data: board, error: boardError } = await supabase.from('kanban_boards').insert({
+              user_id: authUserId,
+              team_id: selectedTeamId || null,
+              title: 'Produção de Conteúdo',
+              description: 'Fluxo geral de produção, da ideia à publicação.',
+            }).select('*').single();
+            if (boardError) throw boardError;
+            const defaults = [
+              { title: 'Ideias', position: 0, color: 'purple' },
+              { title: 'Aguardando gravação', position: 1, color: 'blue' },
+              { title: 'Aguardando edição', position: 2, color: 'orange' },
+              { title: 'Aguardando thumb', position: 3, color: 'pink' },
+              { title: 'Aguardando publicação', position: 4, color: 'violet' },
+              { title: 'Publicado', position: 5, color: 'green' },
+            ];
+            const { error: columnsError } = await supabase.from('kanban_columns').insert(defaults.map((column) => ({ ...column, board_id: board.id })));
+            if (columnsError) throw columnsError;
+            boards = [board];
+          }
+        }
+        setProductionBoards(boards);
+        setProductionBoardId((current) => boards.some((board) => board.id === current) ? current : boards[0]?.id || '');
+      } catch (error) {
+        if (active) setProductionError(error.message || 'Não foi possível carregar a Central de Produção.');
+      } finally {
+        if (active) setProductionLoading(false);
+      }
     };
     loadBoards();
     return () => { active = false; };
-  }, [authUserId]);
+  }, [authUserId, selectedTeamId, teams, teamsLoaded]);
 
   useEffect(() => {
     let active = true;
@@ -909,41 +969,97 @@ useEffect(() => {
     return () => { active = false; };
   }, [productionBoardId]);
 
-  const createProductionBoard = async (event) => {
-    event.preventDefault();
-    if (!authUserId || !productionBoardName.trim()) return;
-    setProductionLoading(true); setProductionError('');
-    try {
-      const { data: board, error } = await supabase.from('kanban_boards').insert({ user_id: authUserId, title: productionBoardName.trim(), description: 'Quadro de produção de conteúdo' }).select('*').single();
-      if (error) throw error;
-      const defaults = ['Ideias', 'A fazer', 'Em andamento', 'Concluído'];
-      const { data: cols, error: colError } = await supabase.from('kanban_columns').insert(defaults.map((title, index) => ({ board_id: board.id, title, position: index, color: ['purple','blue','orange','green'][index] }))).select('*');
-      if (colError) throw colError;
-      setProductionBoards((items) => [board, ...items]); setProductionBoardId(board.id); setProductionColumns(cols || []); setProductionTasks([]); setProductionBoardName('');
-    } catch (error) { setProductionError(error.message || 'Não foi possível criar o quadro.'); }
-    finally { setProductionLoading(false); }
-  };
-
   const createProductionTask = async (event) => {
     event.preventDefault();
     if (!productionBoardId || !productionTaskForm.title.trim()) return;
     try {
-      const columnId = productionTaskForm.column_id || productionColumns[0]?.id;
-      if (!columnId) throw new Error('Crie ou selecione um quadro com colunas.');
-      const { data, error } = await supabase.from('kanban_tasks').insert({ board_id: productionBoardId, column_id: columnId, title: productionTaskForm.title.trim(), description: productionTaskForm.description.trim() || null, priority: productionTaskForm.priority, due_date: productionTaskForm.due_date || null, position: productionTasks.length, created_by: authUserId }).select('*').single();
+      const columnId = productionTaskForm.column_id || productionColumns.find((column) => column.title === 'Ideias')?.id;
+      if (!columnId) throw new Error('As etapas do quadro ainda estão sendo preparadas. Atualize a página e tente novamente.');
+      const { data, error } = await supabase.from('kanban_tasks').insert({
+        board_id: productionBoardId,
+        column_id: columnId,
+        title: productionTaskForm.title.trim(),
+        description: productionTaskForm.description.trim() || null,
+        script_text: productionTaskForm.script_text.trim() || null,
+        original_video_url: productionTaskForm.original_video_url.trim() || null,
+        content_platform: productionTaskForm.content_platform,
+        content_format: productionTaskForm.content_format,
+        production_status: 'Ideias',
+        priority: productionTaskForm.priority,
+        due_date: productionTaskForm.due_date || null,
+        position: productionTasks.length,
+        created_by: authUserId,
+      }).select('*').single();
       if (error) throw error;
-      setProductionTasks((items) => [...items, data]); setProductionTaskForm({ title: '', description: '', priority: 'medium', due_date: '', column_id: '' });
-    } catch (error) { setProductionError(error.message || 'Não foi possível criar a tarefa.'); }
+      setProductionTasks((items) => [...items, data]);
+      setProductionTaskForm({ title: '', description: '', script_text: '', original_video_url: '', content_platform: 'YouTube', content_format: 'Vídeo', priority: 'medium', due_date: '', column_id: '' });
+    } catch (error) { setProductionError(error.message || 'Não foi possível criar o conteúdo.'); }
   };
 
   const moveProductionTask = async (task, columnId) => {
-    const { data, error } = await supabase.from('kanban_tasks').update({ column_id: columnId, updated_at: new Date().toISOString() }).eq('id', task.id).select('*').single();
-    if (error) setProductionError(error.message); else setProductionTasks((items) => items.map((item) => item.id === task.id ? data : item));
+    if (!columnId || task.column_id === columnId) return;
+    const targetColumn = productionColumns.find((column) => column.id === columnId);
+    const { error } = await supabase.from('kanban_tasks').update({ column_id: columnId, production_status: targetColumn?.title || null, updated_at: new Date().toISOString() }).eq('id', task.id);
+    if (error) { setProductionError(error.message); return; }
+    setProductionTasks((items) => items.map((item) => item.id === task.id ? { ...item, column_id: columnId, production_status: targetColumn?.title || item.production_status } : item));
   };
 
   const deleteProductionTask = async (taskId) => {
     const { error } = await supabase.from('kanban_tasks').delete().eq('id', taskId);
     if (error) setProductionError(error.message); else setProductionTasks((items) => items.filter((task) => task.id !== taskId));
+  };
+
+  const uploadProductionFile = async (task, field, file) => {
+    if (!file || !productionBoardId) return;
+    setProductionError('');
+    try {
+      const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
+      const path = `${productionBoardId}/${task.id}/${field}-${Date.now()}-${safeName}`;
+      const { error: uploadError } = await supabase.storage.from('production-files').upload(path, file, { upsert: false });
+      if (uploadError) throw uploadError;
+      const { error: updateError } = await supabase.from('kanban_tasks').update({ [field]: path, updated_at: new Date().toISOString() }).eq('id', task.id);
+      if (updateError) {
+        await supabase.storage.from('production-files').remove([path]);
+        throw updateError;
+      }
+      if (task[field]) await supabase.storage.from('production-files').remove([task[field]]);
+      setProductionTasks((items) => items.map((item) => item.id === task.id ? { ...item, [field]: path } : item));
+    } catch (error) {
+      setProductionError(error.message || 'Não foi possível anexar o arquivo.');
+    }
+  };
+
+  const openProductionFile = async (path) => {
+    if (!path) return;
+    const newWindow = window.open('about:blank', '_blank');
+    const { data, error } = await supabase.storage.from('production-files').createSignedUrl(path, 3600);
+    if (error || !data?.signedUrl) {
+      if (newWindow) newWindow.close();
+      setProductionError(error?.message || 'Não foi possível abrir o arquivo.');
+      return;
+    }
+    if (newWindow) newWindow.location.href = data.signedUrl;
+    else window.location.href = data.signedUrl;
+  };
+
+  useEffect(() => {
+    let active = true;
+    const loadProductionNotifications = async () => {
+      if (!authUserId) { setProductionNotifications([]); return; }
+      const { data, error } = await supabase.from('production_notifications').select('*').eq('recipient_id', authUserId).is('read_at', null).order('created_at', { ascending: false }).limit(20);
+      if (!active) return;
+      if (!error) setProductionNotifications(data || []);
+    };
+    loadProductionNotifications();
+    const refreshId = window.setInterval(loadProductionNotifications, 30000);
+    return () => { active = false; window.clearInterval(refreshId); };
+  }, [authUserId]);
+
+  const openProductionNotification = async (notification) => {
+    await supabase.from('production_notifications').update({ read_at: new Date().toISOString() }).eq('id', notification.id);
+    setProductionNotifications((items) => items.filter((item) => item.id !== notification.id));
+    setNotificationOpen(false);
+    changePage('Central de Produção');
   };
 
   // =====================================================
@@ -4160,19 +4276,97 @@ useEffect(() => {
   // =====================================================
   // PÁGINA CENTRAL DE PRODUÇÃO
   // =====================================================
-  const renderProductionPage = () => (
-    <div className="dashboard production-page">
-      <section className="section">
-        <div className="section-heading production-heading"><div><h2>Central de Produção</h2><p>Transforme ideias em tarefas e acompanhe cada etapa dos seus conteúdos.</p></div>
-          <select className="hub-input production-board-select" value={productionBoardId} onChange={(e) => setProductionBoardId(e.target.value)}><option value="">Selecione um quadro</option>{productionBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}</select>
-        </div>
-        {productionError && <div className="finance-error" role="alert">{productionError}</div>}
-        <div className="production-create-board"><form onSubmit={createProductionBoard}><input className="hub-input" value={productionBoardName} onChange={(e) => setProductionBoardName(e.target.value)} placeholder="Nome do novo quadro" maxLength={100} required /><button className="primary-button" type="submit" disabled={productionLoading}><Plus size={16}/> Criar quadro</button></form>
-        {productionBoards.length > 0 && <form className="production-task-form" onSubmit={createProductionTask}><input className="hub-input" value={productionTaskForm.title} onChange={(e) => setProductionTaskForm((f) => ({...f, title:e.target.value}))} placeholder="Título da tarefa" required/><select className="hub-input" value={productionTaskForm.column_id} onChange={(e) => setProductionTaskForm((f) => ({...f, column_id:e.target.value}))}><option value="">Primeira coluna</option>{productionColumns.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select><select className="hub-input" value={productionTaskForm.priority} onChange={(e) => setProductionTaskForm((f) => ({...f, priority:e.target.value}))}><option value="low">Prioridade baixa</option><option value="medium">Prioridade média</option><option value="high">Prioridade alta</option></select><input className="hub-input" type="date" value={productionTaskForm.due_date} onChange={(e) => setProductionTaskForm((f) => ({...f, due_date:e.target.value}))}/><button className="primary-button" type="submit"><Plus size={16}/> Adicionar tarefa</button></form>}</div>
-        {productionLoading ? <div className="empty-state"><RefreshCw size={24}/><strong>Carregando produção...</strong></div> : !productionBoards.length ? <div className="empty-state"><LayoutDashboard size={28}/><strong>Seu espaço de produção começa aqui</strong><span>Crie seu primeiro quadro para organizar ideias, tarefas e entregas.</span></div> : <div className="production-board-grid">{productionColumns.map((column) => <section className="production-column" key={column.id}><header><h3>{column.title}</h3><span>{productionTasks.filter((t) => t.column_id === column.id).length}</span></header><div className="production-task-list">{productionTasks.filter((task) => task.column_id === column.id).map((task) => <article className="production-task-card" key={task.id}><div className="production-task-top"><span className={`production-priority ${task.priority}`}>{({low:'Baixa',medium:'Média',high:'Alta'}[task.priority] || task.priority)}</span><button type="button" className="finance-delete-button" onClick={() => deleteProductionTask(task.id)} title="Excluir tarefa"><Trash2 size={14}/></button></div><strong>{task.title}</strong>{task.description && <p>{task.description}</p>}{task.due_date && <small>Prazo: {new Date(`${task.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</small>}<select className="hub-input" value={task.column_id || ''} onChange={(e) => moveProductionTask(task,e.target.value)} aria-label="Mover tarefa">{productionColumns.map((c) => <option key={c.id} value={c.id}>Mover para: {c.title}</option>)}</select></article>)}{!productionTasks.some((t) => t.column_id === column.id) && <p className="production-empty-column">Nenhuma tarefa nesta etapa.</p>}</div></section>)}</div>}
-      </section>
-    </div>
-  );
+  const renderProductionPage = () => {
+    const currentBoard = productionBoards.find((board) => board.id === productionBoardId);
+    const boardOwner = currentBoard?.user_id === authUserId;
+    const memberRole = teamMembers.find((member) => member.user_id === authUserId)?.role || '';
+    const canSeeProductionColumn = (title) => {
+      const normalized = (title || '').toLowerCase();
+      if (normalized === 'aguardando edição') return memberRole === 'editor';
+      if (normalized === 'aguardando thumb') return boardOwner || memberRole === 'designer' || memberRole === 'creator';
+      if (normalized === 'aguardando publicação') return boardOwner || memberRole === 'creator';
+      return boardOwner || ['creator', 'admin', 'owner'].includes(memberRole);
+    };
+    const canCreateContent = boardOwner || memberRole === 'creator';
+    const visibleColumns = productionColumns.filter((column) => canSeeProductionColumn(column.title));
+    const stageId = (name) => productionColumns.find((column) => column.title === name)?.id;
+    const nextAction = (task, column) => {
+      if (column.title === 'Aguardando gravação' && (boardOwner || memberRole === 'creator') && (task.original_video_path || task.original_video_url)) return { label: 'Enviar para edição', target: 'Aguardando edição' };
+      if (column.title === 'Aguardando edição' && memberRole === 'editor' && (task.edited_video_path || task.edited_video_url)) return { label: 'Edição concluída · enviar para thumb', target: 'Aguardando thumb' };
+      if (column.title === 'Aguardando thumb' && memberRole === 'designer' && (task.thumbnail_path || task.thumbnail_url)) return { label: 'Thumbnail pronta · enviar para publicação', target: 'Aguardando publicação' };
+      if (column.title === 'Aguardando publicação' && (boardOwner || memberRole === 'creator')) return { label: 'Marcar como publicado', target: 'Publicado' };
+      return null;
+    };
+
+    return (
+      <div className="dashboard production-page">
+        <section className="section">
+          <div className="section-heading production-heading">
+            <div><h2>Central de Produção</h2><p>Do primeiro rascunho até o conteúdo publicado, cada etapa no seu lugar.</p></div>
+            {productionBoards.length > 1 && <select className="hub-input production-board-select" value={productionBoardId} onChange={(event) => setProductionBoardId(event.target.value)} aria-label="Selecionar quadro">{productionBoards.map((board) => <option key={board.id} value={board.id}>{board.title}</option>)}</select>}
+          </div>
+          {productionError && <div className="finance-error" role="alert">{productionError}</div>}
+          {canCreateContent && productionBoardId && (
+            <details className="production-new-content">
+              <summary><span><Plus size={17} /> Novo conteúdo</span><small>Adicione uma ideia ao fluxo de produção</small></summary>
+              <form className="production-task-form" onSubmit={createProductionTask}>
+                <label className="form-label">Título do conteúdo<input className="hub-input" value={productionTaskForm.title} onChange={(event) => setProductionTaskForm((form) => ({ ...form, title: event.target.value }))} placeholder="Ex.: Construí uma fábrica do zero" required /></label>
+                <div className="form-grid">
+                  <label className="form-label">Plataforma<select className="hub-input" value={productionTaskForm.content_platform} onChange={(event) => setProductionTaskForm((form) => ({ ...form, content_platform: event.target.value, content_format: event.target.value === 'YouTube' ? 'Vídeo' : 'Reels' }))}><option>YouTube</option><option>Instagram</option><option>TikTok</option><option>Facebook</option><option>Twitch</option></select></label>
+                  <label className="form-label">Formato<select className="hub-input" value={productionTaskForm.content_format} onChange={(event) => setProductionTaskForm((form) => ({ ...form, content_format: event.target.value }))}><option>Vídeo</option><option>Short</option><option>Reels</option><option>Story</option><option>Live</option></select></label>
+                </div>
+                <label className="form-label">Descrição (opcional)<textarea className="hub-textarea" rows="2" value={productionTaskForm.description} onChange={(event) => setProductionTaskForm((form) => ({ ...form, description: event.target.value }))} placeholder="Contexto, objetivo ou observações do conteúdo..." /></label>
+                <label className="form-label">Roteiro<textarea className="hub-textarea" rows="5" value={productionTaskForm.script_text} onChange={(event) => setProductionTaskForm((form) => ({ ...form, script_text: event.target.value }))} placeholder="Escreva ou cole o roteiro aqui. Ele acompanhará o conteúdo durante as etapas." /></label>
+                <label className="form-label">Link do vídeo original (pode adicionar depois)<input className="hub-input" type="url" value={productionTaskForm.original_video_url} onChange={(event) => setProductionTaskForm((form) => ({ ...form, original_video_url: event.target.value }))} placeholder="https://..." /></label>
+                <div className="production-form-actions"><button className="primary-button" type="submit"><Plus size={16} /> Adicionar às ideias</button></div>
+              </form>
+            </details>
+          )}
+          {productionLoading ? <div className="empty-state"><RefreshCw size={24} /><strong>Carregando produção...</strong></div> : !productionBoardId ? <div className="empty-state"><LayoutDashboard size={28} /><strong>A Central de Produção está sendo configurada</strong><span>Se você faz parte de uma equipe, peça ao chefe para vincular o quadro a ela.</span></div> : !visibleColumns.length ? <div className="empty-state"><ShieldCheck size={25} /><strong>Esta área não está disponível para sua função</strong><span>As etapas aparecem de acordo com as permissões da equipe.</span></div> : (
+            <div className="production-board-grid">
+              {visibleColumns.map((column) => {
+                const columnTasks = productionTasks.filter((task) => task.column_id === column.id);
+                return (
+                  <section className={`production-column production-column-${column.position}`} key={column.id}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => { event.preventDefault(); const task = productionTasks.find((item) => item.id === (event.dataTransfer.getData('text/plain') || productionDraggedTaskId)); if (task && canSeeProductionColumn(column.title)) moveProductionTask(task, column.id); setProductionDraggedTaskId(''); }}>
+                    <header><div><h3>{column.title}</h3><small>{column.title === 'Aguardando edição' ? 'Fila do editor' : column.title === 'Aguardando thumb' ? 'Fila do designer' : column.title === 'Aguardando publicação' ? 'Pronto para publicar' : 'Etapa de produção'}</small></div><span>{columnTasks.length}</span></header>
+                    <div className="production-task-list">
+                      {columnTasks.map((task) => {
+                        const action = nextAction(task, column);
+                        return (
+                          <article className="production-task-card" key={task.id} draggable onDragStart={(event) => { event.dataTransfer.setData('text/plain', task.id); setProductionDraggedTaskId(task.id); }} onDragEnd={() => setProductionDraggedTaskId('')}>
+                            <div className="production-task-top"><span className={`production-priority ${task.priority}`}>{({ low: 'Baixa', medium: 'Média', high: 'Alta' }[task.priority] || 'Normal')}</span><span className="production-content-format">{task.content_platform || 'YouTube'} · {task.content_format || 'Vídeo'}</span>{boardOwner && <button type="button" className="finance-delete-button" onClick={() => deleteProductionTask(task.id)} title="Excluir conteúdo"><Trash2 size={14} /></button>}</div>
+                            <strong>{task.title}</strong>
+                            {task.description && <p>{task.description}</p>}
+                            {task.script_text && <details className="production-attachment"><summary><FileText size={14} /> Ver roteiro</summary><p>{task.script_text}</p></details>}
+                            {task.original_video_url && <a className="production-file-link" href={task.original_video_url} target="_blank" rel="noreferrer"><Video size={14} /> Abrir vídeo original</a>}
+                            {task.original_video_path && <button type="button" className="production-file-link production-file-button" onClick={() => openProductionFile(task.original_video_path)}><Video size={14} /> Abrir vídeo original anexado</button>}
+                            {task.edited_video_url && <a className="production-file-link" href={task.edited_video_url} target="_blank" rel="noreferrer"><Video size={14} /> Abrir vídeo editado</a>}
+                            {task.edited_video_path && <button type="button" className="production-file-link production-file-button" onClick={() => openProductionFile(task.edited_video_path)}><Video size={14} /> Abrir vídeo editado</button>}
+                            {task.thumbnail_url && <a className="production-file-link" href={task.thumbnail_url} target="_blank" rel="noreferrer"><Eye size={14} /> Ver thumbnail</a>}
+                            {task.thumbnail_path && <button type="button" className="production-file-link production-file-button" onClick={() => openProductionFile(task.thumbnail_path)}><Eye size={14} /> Ver thumbnail anexada</button>}
+                            {column.title === 'Aguardando gravação' && (boardOwner || memberRole === 'creator') && <label className="production-upload-control"><Video size={14} /> Anexar vídeo gravado<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(task, 'original_video_path', event.target.files?.[0])} /></label>}
+                            {column.title === 'Aguardando edição' && memberRole === 'editor' && <label className="production-upload-control"><Video size={14} /> Anexar vídeo editado<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(task, 'edited_video_path', event.target.files?.[0])} /></label>}
+                            {column.title === 'Aguardando thumb' && memberRole === 'designer' && <label className="production-upload-control"><Eye size={14} /> Anexar thumbnail<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => uploadProductionFile(task, 'thumbnail_path', event.target.files?.[0])} /></label>}
+                            {task.published_url && <a className="production-file-link" href={task.published_url} target="_blank" rel="noreferrer"><ArrowUpRight size={14} /> Ver publicação</a>}
+                            {column.title === 'Aguardando publicação' && (boardOwner || memberRole === 'creator') && <label className="form-label production-published-link">Link da publicação<input className="hub-input" type="url" defaultValue={task.published_url || ''} placeholder="Cole o link depois de publicar" onBlur={async (event) => { const value = event.target.value.trim() || null; if (value === task.published_url) return; const { error } = await supabase.from('kanban_tasks').update({ published_url: value, updated_at: new Date().toISOString() }).eq('id', task.id); if (error) setProductionError(error.message); else setProductionTasks((items) => items.map((item) => item.id === task.id ? { ...item, published_url: value } : item)); }} /></label>}
+                            {task.due_date && <small>Prazo: {new Date(`${task.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</small>}
+                            {action && <button type="button" className="production-next-action" onClick={() => { const targetId = stageId(action.target); if (targetId) moveProductionTask(task, targetId); }}>{action.label}<ChevronRight size={15} /></button>}
+                          </article>
+                        );
+                      })}
+                      {!columnTasks.length && <p className="production-empty-column">Nenhum conteúdo nesta etapa.</p>}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  };
 
   // =====================================================
   // PÁGINA GERENCIADOR DE EQUIPE
@@ -4185,7 +4379,7 @@ useEffect(() => {
     const activeInvites = teamInvites.filter((invite) => !invite.accepted_at && new Date(invite.expires_at).getTime() > Date.now());
     const expiredInvites = teamInvites.filter((invite) => !invite.accepted_at && new Date(invite.expires_at).getTime() <= Date.now());
     const tabs = ['Visão geral', 'Membros e convites', 'Projetos'];
-    const roleLabel = (role) => ({ admin: 'Administrador', owner: 'Proprietário', editor: 'Editor', viewer: 'Visualizador' }[role] || role);
+    const roleLabel = (role) => ({ admin: 'Chefe / Administrador', owner: 'Proprietário', creator: 'Criador', editor: 'Editor', designer: 'Designer', viewer: 'Visualizador' }[role] || role);
 
     return (
       <div className="dashboard team-page">
@@ -4248,7 +4442,7 @@ useEffect(() => {
                     {canManageTeam ? (
                       <form className="team-form" onSubmit={createTeamInvite}>
                         <label className="form-label">E-mail do colaborador<input className="hub-input" type="email" value={teamInviteForm.email} onChange={(event) => setTeamInviteForm((form) => ({ ...form, email: event.target.value }))} placeholder="colaborador@email.com" required /></label>
-                        <label className="form-label">Permissão<select className="hub-input" value={teamInviteForm.role} onChange={(event) => setTeamInviteForm((form) => ({ ...form, role: event.target.value }))}><option value="editor">Editor — pode colaborar</option><option value="viewer">Visualizador — somente consulta</option><option value="admin">Administrador — gerencia a equipe</option></select></label>
+                        <label className="form-label">Permissão<select className="hub-input" value={teamInviteForm.role} onChange={(event) => setTeamInviteForm((form) => ({ ...form, role: event.target.value }))}><option value="creator">Criador — acompanha e administra conteúdos</option><option value="editor">Editor — recebe conteúdos para edição</option><option value="designer">Designer — cria thumbnails</option><option value="viewer">Visualizador — somente consulta</option><option value="admin">Chefe / Administrador — gerencia a equipe</option></select></label>
                         <button className="primary-button" type="submit" disabled={teamSaving}><Mail size={16} /> Registrar convite</button>
                         <p className="helper-text">O convite fica registrado por 7 dias. O envio automático de e-mail e a aceitação pelo link ainda precisam de uma função segura no servidor.</p>
                       </form>
@@ -4258,7 +4452,7 @@ useEffect(() => {
                     <div className="team-panel-heading"><div><h3>Membros da equipe</h3><p>Contas vinculadas a este espaço de trabalho.</p></div><span className="team-count-pill">{teamMembers.length}</span></div>
                     <div className="team-list">
                       {isOwner && !teamMembers.some((member) => member.user_id === teamCurrentUserId) && <div className="team-person-row"><span className="team-person-avatar"><Crown size={17} /></span><div className="team-person-info"><strong>Você · Proprietário</strong><small>Conta proprietária da equipe</small></div><span className="team-role-pill admin">Proprietário</span></div>}
-                      {teamMembers.map((member) => <div className="team-person-row" key={member.id}><span className="team-person-avatar"><CircleUserRound size={18} /></span><div className="team-person-info"><strong>{member.user_id === teamCurrentUserId ? 'Você' : `Membro ${member.user_id.slice(0, 8)}`}</strong><small>Entrou em {member.joined_at ? new Date(member.joined_at).toLocaleDateString('pt-BR') : 'data não informada'}</small></div><span className={`team-role-pill ${member.role === 'admin' ? 'admin' : ''}`}>{roleLabel(member.role)}</span></div>)}
+                      {teamMembers.map((member) => <div className="team-person-row" key={member.id}><span className="team-person-avatar"><CircleUserRound size={18} /></span><div className="team-person-info"><strong>{member.user_id === teamCurrentUserId ? 'Você' : `Membro ${member.user_id.slice(0, 8)}`}</strong><small>Entrou em {member.joined_at ? new Date(member.joined_at).toLocaleDateString('pt-BR') : 'data não informada'}</small></div>{canManageTeam ? <select className="hub-input team-member-role-select" value={member.role} onChange={(event) => updateTeamMemberRole(member.id, event.target.value)} disabled={teamSaving || member.user_id === teamCurrentUserId} aria-label={`Função de ${member.user_id.slice(0, 8)}`}><option value="creator">Criador</option><option value="editor">Editor</option><option value="designer">Designer</option><option value="viewer">Visualizador</option><option value="admin">Chefe / Administrador</option></select> : <span className={`team-role-pill ${member.role === 'admin' ? 'admin' : ''}`}>{roleLabel(member.role)}</span>}</div>)}
                       {!teamMembers.length && !isOwner && <div className="empty-state"><Users size={22} /><strong>Nenhum membro visível</strong><span>Os membros aparecerão aqui quando estiverem vinculados à equipe.</span></div>}
                     </div>
                     <div className="team-invite-list-heading"><h4>Convites registrados</h4><span>{activeInvites.length} pendente(s)</span></div>
@@ -4453,7 +4647,7 @@ useEffect(() => {
               >
                 <Bell size={19} />
 
-                {scheduledPosts.length > 0 && !notificationRead && (
+                {(scheduledPosts.length > 0 && !notificationRead || productionNotifications.length > 0) && (
                   <span className="notification-dot" />
                 )}
               </button>
@@ -4485,6 +4679,19 @@ useEffect(() => {
                       </span>
                     )}
                   </div>
+
+                  {productionNotifications.length > 0 && (
+                    <div style={{ display: 'grid', gap: 8, marginTop: 12, maxHeight: 220, overflowY: 'auto' }}>
+                      <p style={{ margin: 0, fontSize: 12, opacity: 0.75 }}>Atualizações da produção:</p>
+                      {productionNotifications.map((notification) => (
+                        <button key={notification.id} type="button" onClick={() => openProductionNotification(notification)} style={{ display: 'grid', gap: 4, width: '100%', padding: '10px 12px', textAlign: 'left', color: 'inherit', background: 'rgba(168,85,247,.10)', border: '1px solid rgba(192,132,252,.2)', borderRadius: 10, cursor: 'pointer' }}>
+                          <strong style={{ fontSize: 12 }}>{notification.stage}</strong>
+                          <span style={{ fontSize: 11, opacity: .75 }}>{notification.message}</span>
+                          <small style={{ fontSize: 10, opacity: .55 }}>{new Date(notification.created_at).toLocaleString('pt-BR')}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {scheduledPosts.length > 0 ? (
                     <div
@@ -4545,7 +4752,7 @@ useEffect(() => {
                     </div>
                   ) : (
                     <p style={{ margin: '10px 0 0' }}>
-                      Nenhum agendamento por enquanto.
+                      {productionNotifications.length ? 'Nenhum agendamento por enquanto.' : 'Nenhuma notificação por enquanto.'}
                     </p>
                   )}
 
@@ -4558,10 +4765,10 @@ useEffect(() => {
                       marginTop: 12,
                     }}
                   >
-                    {scheduledPosts.length > 0 && !notificationRead && (
+                    {(scheduledPosts.length > 0 && !notificationRead || productionNotifications.length > 0) && (
                       <button
                         className="text-button"
-                        onClick={() => setNotificationRead(true)}
+                        onClick={async () => { setNotificationRead(true); if (productionNotifications.length) { await supabase.from('production_notifications').update({ read_at: new Date().toISOString() }).eq('recipient_id', authUserId).is('read_at', null); setProductionNotifications([]); } }}
                       >
                         Marcar como lido
                       </button>
