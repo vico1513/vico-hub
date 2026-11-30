@@ -126,7 +126,23 @@ const dateInput = (date) => {
 function App() {
   const [activePage, setActivePage] = useState('Visão geral');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+useEffect(() => {
+  const mobileScreen = window.matchMedia('(max-width: 700px)');
 
+  const adjustSidebar = () => {
+    if (mobileScreen.matches) {
+      setSidebarCollapsed(false);
+    }
+  };
+
+  adjustSidebar();
+
+  mobileScreen.addEventListener('change', adjustSidebar);
+
+  return () => {
+    mobileScreen.removeEventListener('change', adjustSidebar);
+  };
+}, []);
   const [connectedPlatforms, setConnectedPlatforms] = useState([]);
   const [connectedAccounts, setConnectedAccounts] = useState({});
   const [connectingPlatform, setConnectingPlatform] = useState(null);
