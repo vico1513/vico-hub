@@ -1668,3 +1668,83 @@ video {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* =========================================
+   SAFARI / IPHONE — VICO HUB
+========================================= */
+
+:root {
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html {
+  min-height: 100%;
+  background: #10091c;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+}
+
+.app {
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (max-width: 700px) {
+  /* Corrige a largura definida diretamente no App.jsx */
+  .sidebar {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding-top: calc(15px + env(safe-area-inset-top));
+  }
+
+  .main-content {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .dashboard {
+    padding-bottom: calc(30px + env(safe-area-inset-bottom));
+  }
+
+  /* Evita zoom automático ao tocar nos campos */
+  .hub-input,
+  .hub-textarea,
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Melhora o espaço de toque no iPhone */
+  .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .notification-popover {
+    max-width: calc(100vw - 24px);
+  }
+}
