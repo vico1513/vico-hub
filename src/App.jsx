@@ -1034,14 +1034,58 @@ useEffect(() => {
     if (error) setProductionError(error.message); else setProductionTasks((items) => items.filter((task) => task.id !== taskId));
   };
 
+  const compressProductionThumbnail = async (file) => {
+    if (!file || !file.type.startsWith('image/')) return file;
+    if (file.type === 'image/gif' || file.type === 'image/svg+xml') return file;
+
+    const imageUrl = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = imageUrl;
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('Não foi possível ler essa imagem. Tente JPG, PNG ou WebP.'));
+      });
+
+      const maxWidth = 1280;
+      const maxHeight = 720;
+      const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Não foi possível preparar a thumbnail.');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+      if (!blob) throw new Error('Não foi possível comprimir a thumbnail.');
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'thumbnail';
+      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+    } finally {
+      URL.revokeObjectURL(imageUrl);
+    }
+  };
+
   const uploadProductionFile = async (task, field, file) => {
     if (!file || !productionBoardId) return;
     setProductionError('');
     try {
-      const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
+      const uploadFile = field === 'thumbnail_path' ? await compressProductionThumbnail(file) : file;
+      const maxThumbnailBytes = 4 * 1024 * 1024;
+      if (field === 'thumbnail_path' && uploadFile.size > maxThumbnailBytes) {
+        throw new Error('A thumbnail ainda ficou muito pesada. Tente uma imagem JPG ou WebP menor.');
+      }
+      const safeName = uploadFile.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
       const path = `${productionBoardId}/${task.id}/${field}-${Date.now()}-${safeName}`;
-      const { error: uploadError } = await supabase.storage.from('production-files').upload(path, file, { upsert: false });
-      if (uploadError) throw uploadError;
+      const { error: uploadError } = await supabase.storage.from('production-files').upload(path, uploadFile, { upsert: false });
+      if (uploadError) {
+        if (/maximum allowed size|payload too large|file size|exceeded/i.test(uploadError.message || '')) {
+          throw new Error('O arquivo ultrapassou o limite de tamanho do armazenamento. A thumbnail foi comprimida automaticamente; se continuar, o limite do bucket production-files precisa ser aumentado no Supabase.');
+        }
+        throw uploadError;
+      }
       const { error: updateError } = await supabase.from('kanban_tasks').update({ [field]: path, updated_at: new Date().toISOString() }).eq('id', task.id);
       if (updateError) {
         await supabase.storage.from('production-files').remove([path]);
