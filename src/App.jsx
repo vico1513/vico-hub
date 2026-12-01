@@ -4300,10 +4300,14 @@ useEffect(() => {
     const memberRole = teamMembers.find((member) => member.user_id === authUserId)?.role || '';
     const canSeeProductionColumn = (title) => {
       const normalized = (title || '').toLowerCase();
+      // Criador/proprietário e chefe (admin) acompanham TODO o fluxo.
+      // Especialistas continuam vendo suas próprias etapas de trabalho.
+      const creatorOrChief = boardOwner || ['creator', 'admin', 'owner'].includes(memberRole);
+      if (creatorOrChief) return true;
       if (normalized === 'aguardando edição') return memberRole === 'editor';
-      if (normalized === 'aguardando thumb') return boardOwner || memberRole === 'designer' || memberRole === 'creator';
-      if (normalized === 'aguardando publicação') return boardOwner || memberRole === 'creator';
-      return boardOwner || ['creator', 'admin', 'owner'].includes(memberRole);
+      if (normalized === 'aguardando thumb') return memberRole === 'designer';
+      if (normalized === 'aguardando publicação') return false;
+      return false;
     };
     const canCreateContent = boardOwner || memberRole === 'creator';
     const stageOrder = ['Ideias', 'Aguardando gravação', 'Aguardando edição', 'Aguardando thumb', 'Aguardando publicação', 'Publicado'];
