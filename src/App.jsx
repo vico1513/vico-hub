@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
 import GoalsPage from './GoalsPage';
 
@@ -24,6 +24,7 @@ import {
   ChevronRight,
   Users,
   Eye,
+  EyeOff,
   Trash2,
   Clock,
   Video,
@@ -156,10 +157,179 @@ function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const id = session?.user?.id || '';
       setAuthUserId(id);
-      if (id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') setActivePage((page) => page === 'Financeiro' ? 'Visão geral' : page);
+      if (id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') {
+        financeUnlockTokenRef.current = '';
+        financeTrustedIpRef.current = false;
+        localStorage.removeItem('vico_hub_trusted_ip_session');
+        setFinanceTrustedIp(false);
+        setFinanceUnlocked(false);
+        setFinanceEntries([]); setFinanceCategories([]); setFinanceGoals([]); setFinanceWorkLogs([]);
+        try { delete supabase.rest.headers['x-finance-unlock-token']; } catch (_) {}
+        setActivePage((page) => page === 'Financeiro' ? 'Visão geral' : page);
+      }
     });
     return () => { mounted = false; subscription.unsubscribe(); };
   }, []);
+
+  // SEGURANÇA DA SESSÃO: IP confiável é exceção total aos temporizadores.
+  useEffect(() => {
+    if (!authUserId) return undefined;
+
+    const BACKGROUND_KEY = 'vico_hub_background_since';
+    const IDLE_LIMIT = 5 * 60 * 1000;
+    const BACKGROUND_LIMIT = 2 * 60 * 1000;
+    let idleTimer = null;
+    let ipCheckTimer = null;
+    let signingOut = false;
+    let firstIpCheck = true;
+
+    const clearFinanceAuthorization = () => {
+      const oldToken = financeUnlockTokenRef.current;
+      if (oldToken) {
+        supabase.functions.invoke('finance-security', { body: { action: 'lock' }, headers: { 'x-finance-unlock-token': oldToken } }).catch(() => {});
+      }
+      financeUnlockTokenRef.current = '';
+      try { delete supabase.rest.headers['x-finance-unlock-token']; } catch (_) {}
+      setFinanceUnlocked(false);
+      setFinancePinModalOpen(false);
+      setFinancePinValue('');
+      setFinanceEntries([]);
+      setFinanceCategories([]);
+      setFinanceGoals([]);
+      setFinanceWorkLogs([]);
+    };
+
+    const signOutForSecurity = async () => {
+      if (signingOut) return;
+      signingOut = true;
+      localStorage.removeItem(BACKGROUND_KEY);
+      localStorage.removeItem('vico_hub_trusted_ip_session');
+      clearFinanceAuthorization();
+      try { await supabase.auth.signOut(); }
+      catch (error) { console.error('Erro ao encerrar sessão por segurança:', error); }
+    };
+
+    const verifyCurrentIp = async () => {
+      try {
+        const { data, error } = await supabase.functions.invoke('finance-security', { body: { action: 'check' } });
+        if (error) throw error;
+        const trusted = Boolean(data?.trusted);
+        const wasTrusted = financeTrustedIpRef.current;
+        const trustedMarker = localStorage.getItem('vico_hub_trusted_ip_session') === '1';
+        if (firstIpCheck) {
+          firstIpCheck = false;
+          if (!trusted && trustedMarker) {
+            await signOutForSecurity();
+            return false;
+          }
+        } else if (wasTrusted && !trusted) {
+          await signOutForSecurity();
+          return false;
+        }
+        if (trusted) localStorage.setItem('vico_hub_trusted_ip_session', '1');
+        financeTrustedIpRef.current = trusted;
+        setFinanceTrustedIp(trusted);
+        setFinancePinConfigured(Boolean(data?.pinConfigured));
+        if (trusted && data?.token) {
+          window.clearTimeout(idleTimer);
+          localStorage.removeItem(BACKGROUND_KEY);
+          financeUnlockTokenRef.current = data.token;
+          try { supabase.rest.headers['x-finance-unlock-token'] = data.token; } catch (_) {}
+          setFinanceUnlocked(true);
+        }
+        return trusted;
+      } catch (error) {
+        console.error('Não foi possível validar o IP do Financeiro:', error);
+        if (financeTrustedIpRef.current) {
+          await signOutForSecurity();
+          return false;
+        }
+        return false;
+      }
+    };
+
+    const lockFinance = () => {
+      if (financeTrustedIpRef.current) return;
+      clearFinanceAuthorization();
+    };
+
+    const checkBackgroundTime = () => {
+      if (financeTrustedIpRef.current) {
+        localStorage.removeItem(BACKGROUND_KEY);
+        return false;
+      }
+      const raw = localStorage.getItem(BACKGROUND_KEY);
+      if (!raw) return false;
+      const leftAt = Number(raw);
+      if (!Number.isFinite(leftAt)) {
+        localStorage.removeItem(BACKGROUND_KEY);
+        return false;
+      }
+      const elapsed = Date.now() - leftAt;
+      if (elapsed >= BACKGROUND_LIMIT) signOutForSecurity();
+      else lockFinance();
+      localStorage.removeItem(BACKGROUND_KEY);
+      return true;
+    };
+
+    const resetIdleTimer = () => {
+      if (financeTrustedIpRef.current || document.visibilityState !== 'visible' || signingOut) return;
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(signOutForSecurity, IDLE_LIMIT);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        if (!financeTrustedIpRef.current) {
+          localStorage.setItem(BACKGROUND_KEY, String(Date.now()));
+          lockFinance();
+          window.clearTimeout(idleTimer);
+        }
+        return;
+      }
+      verifyCurrentIp().then(() => {
+        checkBackgroundTime();
+        resetIdleTimer();
+      });
+    };
+
+    const handlePageShow = () => {
+      verifyCurrentIp().then(() => {
+        checkBackgroundTime();
+        resetIdleTimer();
+      });
+    };
+
+    const handlePageHide = () => {
+      if (!financeTrustedIpRef.current) localStorage.setItem(BACKGROUND_KEY, String(Date.now()));
+      window.clearTimeout(idleTimer);
+    };
+
+    const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel', 'click'];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, resetIdleTimer, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('pagehide', handlePageHide);
+
+    verifyCurrentIp().then(() => {
+      checkBackgroundTime();
+      resetIdleTimer();
+    });
+    ipCheckTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') verifyCurrentIp();
+    }, 30000);
+
+    return () => {
+      window.clearTimeout(idleTimer);
+      window.clearInterval(ipCheckTimer);
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetIdleTimer));
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [authUserId]);
+
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 useEffect(() => {
   const mobileScreen = window.matchMedia('(max-width: 700px)');
@@ -231,6 +401,15 @@ useEffect(() => {
   const [financeSaving, setFinanceSaving] = useState(false);
   const [financeError, setFinanceError] = useState('');
   const [financeTab, setFinanceTab] = useState('Visão geral');
+  const [financeUnlocked, setFinanceUnlocked] = useState(false);
+  const [financeTrustedIp, setFinanceTrustedIp] = useState(false);
+  const [financePinConfigured, setFinancePinConfigured] = useState(false);
+  const [financePinModalOpen, setFinancePinModalOpen] = useState(false);
+  const [financePinValue, setFinancePinValue] = useState('');
+  const [financePinError, setFinancePinError] = useState('');
+  const [financePinBusy, setFinancePinBusy] = useState(false);
+  const financeUnlockTokenRef = useRef('');
+  const financeTrustedIpRef = useRef(false);
   const [financeEntryForm, setFinanceEntryForm] = useState({
     type: 'income', description: '', amount: '', category_id: '',
     status: 'confirmed', entry_date: dateInput(today), source: '', notes: '',
@@ -527,23 +706,18 @@ useEffect(() => {
   // =====================================================
   useEffect(() => {
     let active = true;
-
     const loadFinanceData = async () => {
+      if (!financeUnlocked || !isFinanceOwner) {
+        setFinanceEntries([]); setFinanceCategories([]); setFinanceGoals([]); setFinanceWorkLogs([]);
+        setFinanceLoading(false);
+        return;
+      }
       setFinanceLoading(true);
       setFinanceError('');
       try {
         const { data: { user }, error: userError } = await supabase.auth.getUser();
         if (userError) throw userError;
-        if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') {
-          if (active) {
-            setFinanceEntries([]);
-            setFinanceCategories([]);
-            setFinanceGoals([]);
-            setFinanceWorkLogs([]);
-          }
-          return;
-        }
-
+        if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') throw new Error('Acesso não autorizado.');
         const [entriesResult, categoriesResult, goalsResult, workResult] = await Promise.all([
           supabase.from('finance_entries').select('*').eq('user_id', user.id).order('entry_date', { ascending: false }),
           supabase.from('finance_categories').select('*').eq('user_id', user.id).order('name'),
@@ -553,24 +727,72 @@ useEffect(() => {
         const firstError = entriesResult.error || categoriesResult.error || goalsResult.error || workResult.error;
         if (firstError) throw firstError;
         if (active) {
-          setFinanceEntries(entriesResult.data || []);
-          setFinanceCategories(categoriesResult.data || []);
-          setFinanceGoals(goalsResult.data || []);
-          setFinanceWorkLogs(workResult.data || []);
+          setFinanceEntries(entriesResult.data || []); setFinanceCategories(categoriesResult.data || []);
+          setFinanceGoals(goalsResult.data || []); setFinanceWorkLogs(workResult.data || []);
         }
       } catch (error) {
         console.error('Erro ao carregar financeiro:', error);
         if (active) setFinanceError(error.message || 'Não foi possível carregar os dados financeiros.');
-      } finally {
-        if (active) setFinanceLoading(false);
-      }
+      } finally { if (active) setFinanceLoading(false); }
     };
-
     loadFinanceData();
     return () => { active = false; };
-  }, []);
+  }, [financeUnlocked, isFinanceOwner]);
+
+  const unlockFinance = async () => {
+    if (financePinValue.length !== 4 || financePinBusy) return;
+    setFinancePinBusy(true); setFinancePinError('');
+    try {
+      const action = financePinConfigured ? 'verify_pin' : 'set_pin';
+      const { data, error } = await supabase.functions.invoke('finance-security', { body: { action, pin: financePinValue } });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (!data?.token) throw new Error('Não foi possível autorizar o Financeiro.');
+      financeUnlockTokenRef.current = data.token;
+      try { supabase.rest.headers['x-finance-unlock-token'] = data.token; } catch (_) {}
+      setFinancePinConfigured(true);
+      setFinanceUnlocked(true);
+      setFinancePinModalOpen(false);
+      setFinancePinValue('');
+      setFinanceError('');
+    } catch (error) {
+      setFinancePinError(error.message || 'Não foi possível validar o PIN.');
+    } finally { setFinancePinBusy(false); }
+  };
+
+  const lockFinanceManually = () => {
+    if (financeTrustedIp) return;
+    const oldToken = financeUnlockTokenRef.current;
+    if (oldToken) supabase.functions.invoke('finance-security', { body: { action: 'lock' }, headers: { 'x-finance-unlock-token': oldToken } }).catch(() => {});
+    financeUnlockTokenRef.current = '';
+    try { delete supabase.rest.headers['x-finance-unlock-token']; } catch (_) {}
+    setFinanceUnlocked(false);
+    setFinanceEntries([]); setFinanceCategories([]); setFinanceGoals([]); setFinanceWorkLogs([]);
+  };
+
+  useEffect(() => {
+    if (!financeUnlocked || financeTrustedIp) return undefined;
+    const refreshToken = async () => {
+      const currentToken = financeUnlockTokenRef.current;
+      if (!currentToken) return;
+      try {
+        const { data, error } = await supabase.functions.invoke('finance-security', {
+          body: { action: 'refresh' }, headers: { 'x-finance-unlock-token': currentToken },
+        });
+        if (error || !data?.token) throw error || new Error(data?.error || 'Sessão expirada.');
+        financeUnlockTokenRef.current = data.token;
+        supabase.rest.headers['x-finance-unlock-token'] = data.token;
+      } catch (error) {
+        console.error('Não foi possível renovar a autorização do Financeiro:', error);
+        lockFinanceManually();
+      }
+    };
+    const timer = window.setInterval(refreshToken, 4 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [financeUnlocked, financeTrustedIp]);
 
   const getFinanceUser = async () => {
+    if (!financeUnlocked && !financeTrustedIp) throw new Error('Desbloqueie o Financeiro com seu PIN antes de continuar.');
     const { data: { user }, error } = await supabase.auth.getUser();
     if (error) throw error;
     if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') throw new Error('O Financeiro é exclusivo da conta proprietária do Vico Hub.');
@@ -1034,58 +1256,14 @@ useEffect(() => {
     if (error) setProductionError(error.message); else setProductionTasks((items) => items.filter((task) => task.id !== taskId));
   };
 
-  const compressProductionThumbnail = async (file) => {
-    if (!file || !file.type.startsWith('image/')) return file;
-    if (file.type === 'image/gif' || file.type === 'image/svg+xml') return file;
-
-    const imageUrl = URL.createObjectURL(file);
-    try {
-      const image = new Image();
-      image.src = imageUrl;
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = () => reject(new Error('Não foi possível ler essa imagem. Tente JPG, PNG ou WebP.'));
-      });
-
-      const maxWidth = 1280;
-      const maxHeight = 720;
-      const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Não foi possível preparar a thumbnail.');
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
-      if (!blob) throw new Error('Não foi possível comprimir a thumbnail.');
-      const baseName = file.name.replace(/\.[^.]+$/, '') || 'thumbnail';
-      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
-    } finally {
-      URL.revokeObjectURL(imageUrl);
-    }
-  };
-
   const uploadProductionFile = async (task, field, file) => {
     if (!file || !productionBoardId) return;
     setProductionError('');
     try {
-      const uploadFile = field === 'thumbnail_path' ? await compressProductionThumbnail(file) : file;
-      const maxThumbnailBytes = 4 * 1024 * 1024;
-      if (field === 'thumbnail_path' && uploadFile.size > maxThumbnailBytes) {
-        throw new Error('A thumbnail ainda ficou muito pesada. Tente uma imagem JPG ou WebP menor.');
-      }
-      const safeName = uploadFile.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
+      const safeName = file.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-');
       const path = `${productionBoardId}/${task.id}/${field}-${Date.now()}-${safeName}`;
-      const { error: uploadError } = await supabase.storage.from('production-files').upload(path, uploadFile, { upsert: false });
-      if (uploadError) {
-        if (/maximum allowed size|payload too large|file size|exceeded/i.test(uploadError.message || '')) {
-          throw new Error('O arquivo ultrapassou o limite de tamanho do armazenamento. A thumbnail foi comprimida automaticamente; se continuar, o limite do bucket production-files precisa ser aumentado no Supabase.');
-        }
-        throw uploadError;
-      }
+      const { error: uploadError } = await supabase.storage.from('production-files').upload(path, file, { upsert: false });
+      if (uploadError) throw uploadError;
       const { error: updateError } = await supabase.from('kanban_tasks').update({ [field]: path, updated_at: new Date().toISOString() }).eq('id', task.id);
       if (updateError) {
         await supabase.storage.from('production-files').remove([path]);
@@ -4276,11 +4454,25 @@ useEffect(() => {
               <h2>Financeiro</h2>
               <p>Organize receitas, despesas e o valor do seu trabalho como criador.</p>
             </div>
-            <span className="period-label">Painel financeiro</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="period-label">{financeTrustedIp ? 'IP confiável' : financeUnlocked ? 'Desbloqueado' : 'Valores protegidos'}</span>
+              <button type="button" className="icon-button" title={financeTrustedIp ? 'Proteção pelo IP confiável' : financeUnlocked ? 'Ocultar dados financeiros' : 'Mostrar dados financeiros'} disabled={financeTrustedIp} onClick={() => financeTrustedIp ? null : financeUnlocked ? lockFinanceManually() : (setFinancePinValue(''), setFinancePinError(''), setFinancePinModalOpen(true))} style={{ width: 42, height: 42, borderRadius: 12, border: '1px solid rgba(168, 85, 247, .35)' }}>
+                {financeUnlocked || financeTrustedIp ? <EyeOff size={19} /> : <Eye size={19} />}
+              </button>
+            </div>
           </div>
 
           {financeError && <div className="finance-error">{financeError}</div>}
-          {financeLoading ? (
+          {!financeUnlocked && !financeTrustedIp ? (
+            <div style={{ minHeight: 320, display: 'grid', placeItems: 'center', textAlign: 'center', padding: 32, border: '1px solid rgba(168,85,247,.22)', borderRadius: 18, background: 'rgba(22,13,34,.55)' }}>
+              <div style={{ maxWidth: 390 }}>
+                <div style={{ width: 64, height: 64, margin: '0 auto 16px', display: 'grid', placeItems: 'center', borderRadius: 20, background: 'rgba(168,85,247,.14)', color: '#c084fc' }}><ShieldCheck size={30} /></div>
+                <h3 style={{ margin: '0 0 8px', fontSize: 19 }}>Seu Financeiro está protegido</h3>
+                <p style={{ margin: '0 0 20px', color: 'var(--muted, #a99bb8)', lineHeight: 1.6 }}>Os valores, lançamentos, metas e informações estão ocultos. Confirme seu PIN de 4 dígitos para visualizar.</p>
+                <button type="button" className="primary-button" onClick={() => { setFinancePinValue(''); setFinancePinError(''); setFinancePinModalOpen(true); }}>{financePinConfigured ? 'Desbloquear com PIN' : 'Configurar meu PIN'}</button>
+              </div>
+            </div>
+          ) : financeLoading ? (
             <div className="empty-state"><RefreshCw size={24} /><strong>Carregando financeiro...</strong></div>
           ) : (
             <>
@@ -5210,6 +5402,22 @@ useEffect(() => {
               </button>
             </div>
           </section>
+        </div>
+      )}
+
+      {financePinModalOpen && activePage === 'Financeiro' && !financeTrustedIp && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 2000, display: 'grid', placeItems: 'center', padding: 20, background: 'rgba(5,3,10,.78)', backdropFilter: 'blur(8px)' }} onMouseDown={(event) => { if (event.target === event.currentTarget && !financePinBusy) setFinancePinModalOpen(false); }}>
+          <form onSubmit={(event) => { event.preventDefault(); unlockFinance(); }} style={{ width: 'min(100%, 390px)', padding: 26, borderRadius: 22, border: '1px solid rgba(168,85,247,.32)', background: theme === 'Claro' ? '#fff' : '#1b1228', boxShadow: '0 24px 80px rgba(0,0,0,.45)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+              <div style={{ width: 46, height: 46, display: 'grid', placeItems: 'center', borderRadius: 15, color: '#c084fc', background: 'rgba(168,85,247,.15)' }}><ShieldCheck size={23} /></div>
+              <button type="button" className="icon-button" onClick={() => setFinancePinModalOpen(false)} aria-label="Fechar"><X size={18} /></button>
+            </div>
+            <h3 style={{ margin: '0 0 7px' }}>{financePinConfigured ? 'Desbloquear Financeiro' : 'Crie seu PIN de segurança'}</h3>
+            <p style={{ margin: '0 0 20px', color: 'var(--muted, #a99bb8)', fontSize: 13, lineHeight: 1.55 }}>{financePinConfigured ? 'Digite seu PIN de 4 números para revelar suas informações.' : 'Escolha um PIN de 4 números. Ele será protegido no servidor e não ficará salvo no navegador.'}</p>
+            <input autoFocus inputMode="numeric" type="password" pattern="[0-9]{4}" maxLength={4} value={financePinValue} onChange={(event) => setFinancePinValue(event.target.value.replace(/\D/g, '').slice(0,4))} placeholder="••••" aria-label="PIN de 4 dígitos" style={{ width: '100%', height: 54, textAlign: 'center', letterSpacing: 14, fontSize: 24, borderRadius: 13, border: '1px solid rgba(168,85,247,.35)', background: 'rgba(10,6,18,.45)', color: 'inherit', outline: 'none' }} />
+            {financePinError && <p style={{ color: '#f87171', fontSize: 12, margin: '10px 0 0' }}>{financePinError}</p>}
+            <button type="submit" disabled={financePinValue.length !== 4 || financePinBusy} className="primary-button" style={{ width: '100%', marginTop: 18, opacity: financePinValue.length !== 4 || financePinBusy ? .55 : 1 }}>{financePinBusy ? 'Validando...' : financePinConfigured ? 'Desbloquear' : 'Salvar PIN e desbloquear'}</button>
+          </form>
         </div>
       )}
 
