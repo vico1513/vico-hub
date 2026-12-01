@@ -964,8 +964,30 @@ useEffect(() => {
         supabase.from('kanban_tasks').select('*').eq('board_id', productionBoardId).order('position'),
       ]);
       if (!active) return;
-      if (columns.error || tasks.error) setProductionError(columns.error?.message || tasks.error?.message);
-      else { setProductionColumns(columns.data || []); setProductionTasks(tasks.data || []); }
+      if (columns.error || tasks.error) {
+        setProductionError(columns.error?.message || tasks.error?.message);
+      } else {
+        let loadedColumns = columns.data || [];
+        const requiredStages = [
+          { title: 'Ideias', position: 0, color: 'purple' },
+          { title: 'Aguardando gravação', position: 1, color: 'blue' },
+          { title: 'Aguardando edição', position: 2, color: 'orange' },
+          { title: 'Aguardando thumb', position: 3, color: 'pink' },
+          { title: 'Aguardando publicação', position: 4, color: 'violet' },
+          { title: 'Publicado', position: 5, color: 'green' },
+        ];
+        const missingStages = requiredStages.filter((stage) => !loadedColumns.some((column) => (column.title || '').trim().toLowerCase() === stage.title.toLowerCase()));
+        if (missingStages.length) {
+          const { data: inserted, error: insertError } = await supabase.from('kanban_columns')
+            .insert(missingStages.map((stage) => ({ ...stage, board_id: productionBoardId })))
+            .select('*');
+          if (insertError) setProductionError(`Não foi possível restaurar as etapas ausentes: ${insertError.message}`);
+          else loadedColumns = [...loadedColumns, ...(inserted || [])];
+        }
+        if (!active) return;
+        setProductionColumns(loadedColumns);
+        setProductionTasks(tasks.data || []);
+      }
       setProductionLoading(false);
     };
     loadBoardContent();
@@ -4297,15 +4319,16 @@ useEffect(() => {
   const renderProductionPage = () => {
     const currentBoard = productionBoards.find((board) => board.id === productionBoardId);
     const boardOwner = currentBoard?.user_id === authUserId;
+    const boardTeam = teams.find((team) => team.id === currentBoard?.team_id);
     const memberRole = teamMembers.find((member) => member.user_id === authUserId)?.role || '';
+    const normalizedRole = String(memberRole).trim().toLowerCase();
     const canSeeProductionColumn = (title) => {
-      const normalized = (title || '').toLowerCase();
-      // Criador/proprietário e chefe (admin) acompanham TODO o fluxo.
-      // Especialistas continuam vendo suas próprias etapas de trabalho.
-      const creatorOrChief = boardOwner || ['creator', 'admin', 'owner'].includes(memberRole);
+      const normalized = (title || '').trim().toLowerCase();
+      // O dono do time/quadro e o criador/chefe acompanham TODO o fluxo.
+      const creatorOrChief = boardOwner || boardTeam?.owner_id === authUserId || ['creator', 'admin', 'owner', 'chief', 'chefe', 'criador'].includes(normalizedRole);
       if (creatorOrChief) return true;
-      if (normalized === 'aguardando edição') return memberRole === 'editor';
-      if (normalized === 'aguardando thumb') return memberRole === 'designer';
+      if (normalized === 'aguardando edição') return normalizedRole === 'editor';
+      if (normalized === 'aguardando thumb') return normalizedRole === 'designer';
       if (normalized === 'aguardando publicação') return false;
       return false;
     };
