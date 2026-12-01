@@ -907,11 +907,16 @@ useEffect(() => {
     setFinanceSaving(true);
     setFinanceError('');
     try {
-      const user = await getFinanceUser();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!user || user.id !== '65d9a126-bccd-4c9b-ab39-1f6cf381d1f5') {
+        throw new Error('O Financeiro é exclusivo da conta proprietária do Vico Hub.');
+      }
       const nextAmount = Number(goal.current_amount || 0) + increment;
-      const { data, error } = await supabase.from('finance_goals').update({ current_amount: nextAmount }).eq('id', goal.id).eq('user_id', user.id).select('*').single();
+      // Não usa .select().single(): o SELECT das metas fica protegido pelo PIN.
+      const { error } = await supabase.from('finance_goals').update({ current_amount: nextAmount }).eq('id', goal.id).eq('user_id', user.id);
       if (error) throw error;
-      setFinanceGoals((items) => items.map((item) => item.id === goal.id ? data : item));
+      setFinanceGoals((items) => items.map((item) => item.id === goal.id ? { ...item, current_amount: nextAmount } : item));
       setFinanceProgressValue('');
     } catch (error) {
       setFinanceError(error.message || 'Não foi possível atualizar o progresso.');
