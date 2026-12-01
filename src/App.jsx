@@ -876,15 +876,21 @@ useEffect(() => {
       if (!financeGoalForm.title.trim() || !Number.isFinite(target) || target <= 0 || !Number.isFinite(current) || current < 0) {
         throw new Error('Informe um nome e um valor de meta válido.');
       }
-      const { data, error } = await supabase.from('finance_goals').insert({
+      const goalData = {
+        id: crypto.randomUUID(),
         user_id: user.id,
         title: financeGoalForm.title.trim(),
         target_amount: target,
         current_amount: current,
         deadline: financeGoalForm.deadline || null,
-      }).select('*').single();
+      };
+      // Não solicita retorno da linha: a política SELECT exige PIN válido.
+      const { error } = await supabase.from('finance_goals').insert(goalData);
       if (error) throw error;
-      setFinanceGoals((items) => [data, ...items]);
+      setFinanceGoals((items) => [
+        { ...goalData, created_at: new Date().toISOString() },
+        ...items,
+      ]);
       setFinanceGoalForm({ title: '', target_amount: '', current_amount: '0', deadline: '' });
     } catch (error) {
       setFinanceError(error.message || 'Não foi possível criar a meta.');
