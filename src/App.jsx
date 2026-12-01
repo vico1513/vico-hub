@@ -1048,7 +1048,14 @@ useEffect(() => {
         throw updateError;
       }
       if (task[field]) await supabase.storage.from('production-files').remove([task[field]]);
-      setProductionTasks((items) => items.map((item) => item.id === task.id ? { ...item, [field]: path } : item));
+      const updatedTask = { ...task, [field]: path };
+      setProductionTasks((items) => items.map((item) => item.id === task.id ? updatedTask : item));
+      setSelectedProductionTask((current) => current?.id === task.id ? updatedTask : current);
+      const previewKey = field === 'edited_video_path' ? 'edited' : field === 'thumbnail_path' ? 'thumbnail' : field === 'original_video_path' ? 'original' : null;
+      if (previewKey) {
+        const { data: signedData } = await supabase.storage.from('production-files').createSignedUrl(path, 3600);
+        if (signedData?.signedUrl) setProductionPreviewUrls((current) => ({ ...current, [previewKey]: signedData.signedUrl }));
+      }
     } catch (error) {
       setProductionError(error.message || 'Não foi possível anexar o arquivo.');
     }
@@ -4332,7 +4339,10 @@ useEffect(() => {
       if (normalized === 'aguardando publicação') return false;
       return false;
     };
-    const canCreateContent = boardOwner || memberRole === 'creator';
+    const canCreateContent = boardOwner || boardTeam?.owner_id === authUserId || ['creator', 'admin', 'owner', 'chief', 'chefe', 'criador'].includes(normalizedRole);
+    // O criador/chefe acompanha e pode anexar tudo; cada função mantém seu próprio envio.
+    const canUploadEditedVideo = canCreateContent || normalizedRole === 'editor';
+    const canUploadThumbnail = canCreateContent || normalizedRole === 'designer';
     const stageOrder = ['Ideias', 'Aguardando gravação', 'Aguardando edição', 'Aguardando thumb', 'Aguardando publicação', 'Publicado'];
     const visibleColumns = productionColumns.filter((column) => canSeeProductionColumn(column.title)).sort((a, b) => stageOrder.indexOf(a.title) - stageOrder.indexOf(b.title));
     const stageId = (name) => productionColumns.find((column) => column.title === name)?.id;
@@ -4393,8 +4403,8 @@ useEffect(() => {
                             {task.thumbnail_url && <a className="production-file-link" href={task.thumbnail_url} target="_blank" rel="noreferrer"><Eye size={14} /> Ver thumbnail</a>}
                             {task.thumbnail_path && <button type="button" className="production-file-link production-file-button" onClick={() => openProductionFile(task.thumbnail_path)}><Eye size={14} /> Ver thumbnail anexada</button>}
                             {column.title === 'Aguardando gravação' && (boardOwner || memberRole === 'creator') && <label className="production-upload-control"><Video size={14} /> Anexar vídeo gravado<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(task, 'original_video_path', event.target.files?.[0])} /></label>}
-                            {column.title === 'Aguardando edição' && memberRole === 'editor' && <label className="production-upload-control"><Video size={14} /> Anexar vídeo editado<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(task, 'edited_video_path', event.target.files?.[0])} /></label>}
-                            {column.title === 'Aguardando thumb' && memberRole === 'designer' && <label className="production-upload-control"><Eye size={14} /> Anexar thumbnail<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => uploadProductionFile(task, 'thumbnail_path', event.target.files?.[0])} /></label>}
+                            {column.title === 'Aguardando edição' && canUploadEditedVideo && <label className="production-upload-control"><Video size={14} /> Anexar vídeo editado<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(task, 'edited_video_path', event.target.files?.[0])} /></label>}
+                            {column.title === 'Aguardando thumb' && canUploadThumbnail && <label className="production-upload-control"><Eye size={14} /> Anexar thumbnail<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => uploadProductionFile(task, 'thumbnail_path', event.target.files?.[0])} /></label>}
                             {task.published_url && <a className="production-file-link" href={task.published_url} target="_blank" rel="noreferrer"><ArrowUpRight size={14} /> Ver publicação</a>}
                             {column.title === 'Aguardando publicação' && (boardOwner || memberRole === 'creator') && <label className="form-label production-published-link">Link da publicação<input className="hub-input" type="url" defaultValue={task.published_url || ''} placeholder="Cole o link depois de publicar" onBlur={async (event) => { const value = event.target.value.trim() || null; if (value === task.published_url) return; const { error } = await supabase.from('kanban_tasks').update({ published_url: value, updated_at: new Date().toISOString() }).eq('id', task.id); if (error) setProductionError(error.message); else setProductionTasks((items) => items.map((item) => item.id === task.id ? { ...item, published_url: value } : item)); }} /></label>}
                             {task.due_date && <small>Prazo: {new Date(`${task.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</small>}
@@ -4431,6 +4441,10 @@ useEffect(() => {
                       {productionPreviewUrls.thumbnail && <a className="production-file-link" href={productionPreviewUrls.thumbnail} target="_blank" rel="noreferrer"><Eye size={14} /> Abrir thumbnail</a>}
                       {productionPreviewUrls.thumbnail && <img className="production-modal-thumbnail" src={productionPreviewUrls.thumbnail} alt="Thumbnail do conteúdo" />}
                       {!productionPreviewUrls.original && !productionPreviewUrls.edited && !productionPreviewUrls.thumbnail && <p className="production-modal-muted">Nenhum arquivo anexado ainda.</p>}
+                      {(canUploadEditedVideo || canUploadThumbnail) && <div className="production-modal-upload-actions">
+                        {canUploadEditedVideo && <label className="production-upload-control"><Video size={14} /> {productionPreviewUrls.edited ? 'Trocar vídeo editado' : 'Anexar vídeo editado'}<input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={(event) => uploadProductionFile(selectedProductionTask, 'edited_video_path', event.target.files?.[0])} /></label>}
+                        {canUploadThumbnail && <label className="production-upload-control"><Eye size={14} /> {productionPreviewUrls.thumbnail ? 'Trocar thumbnail' : 'Anexar thumbnail'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => uploadProductionFile(selectedProductionTask, 'thumbnail_path', event.target.files?.[0])} /></label>}
+                      </div>}
                     </div>
                     <div className="production-modal-panel"><h3>Informações</h3><p><strong>Prioridade:</strong> {{ low: 'Baixa', medium: 'Média', high: 'Alta' }[selectedProductionTask.priority] || 'Normal'}</p><p><strong>Etapa:</strong> {selectedProductionTask.production_status || 'Em produção'}</p>{selectedProductionTask.due_date && <p><strong>Prazo:</strong> {new Date(`${selectedProductionTask.due_date}T12:00:00`).toLocaleDateString('pt-BR')}</p>}{selectedProductionTask.published_url && <a className="production-file-link" href={selectedProductionTask.published_url} target="_blank" rel="noreferrer"><ArrowUpRight size={14} /> Ver publicação</a>}</div>
                   </aside>
